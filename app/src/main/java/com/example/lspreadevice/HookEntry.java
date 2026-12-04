@@ -205,27 +205,32 @@ public class HookEntry implements IXposedHookLoadPackage {
             XposedHelpers.findAndHookMethod(clazz, methodName, new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam param) { param.setResult(fake); }
             });
-        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: " + clazz.getSimpleName() + "." + methodName); }
+            XposedBridge.log(TAG + " OK: " + clazz.getSimpleName() + "." + methodName);
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: " + clazz.getSimpleName() + "." + methodName + " - " + t.getMessage()); }
     }
 
     private void safeHook(Class<?> clazz, String methodName, XC_MethodHook cb) {
-        try { XposedHelpers.findAndHookMethod(clazz, methodName, cb); }
-        catch (Throwable t) { XposedBridge.log(TAG + " SKIP: " + clazz.getSimpleName() + "." + methodName); }
+        try {
+            XposedHelpers.findAndHookMethod(clazz, methodName, cb);
+            XposedBridge.log(TAG + " OK: " + clazz.getSimpleName() + "." + methodName);
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: " + clazz.getSimpleName() + "." + methodName + " - " + t.getMessage()); }
     }
 
     private void safeHookHook(String cls, String method, ClassLoader cl, XC_MethodHook cb, Class<?>... types) {
         try {
             Class<?> c = cl != null ? cl.loadClass(cls) : Class.forName(cls);
-            Object[] args = new Object[types.length + 2];
-            args[0] = method;
-            System.arraycopy(types, 0, args, 1, types.length);
-            args[types.length + 1] = cb;
-            XposedHelpers.findAndHookMethod(c, args);
-        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: " + cls + "." + method); }
+            Object[] args = new Object[types.length + 1];
+            System.arraycopy(types, 0, args, 0, types.length);
+            args[types.length] = cb;
+            XposedHelpers.findAndHookMethod(c, method, args);
+            XposedBridge.log(TAG + " OK: " + cls + "." + method);
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: " + cls + "." + method + " - " + t.getMessage()); }
     }
 
     private void safeSetStatic(Class<?> clazz, String field, Object value) {
-        try { XposedHelpers.setStaticObjectField(clazz, field, value); }
-        catch (Throwable t) { XposedBridge.log(TAG + " SKIP field: " + field); }
+        try {
+            XposedHelpers.setStaticObjectField(clazz, field, value);
+            XposedBridge.log(TAG + " OK field: " + clazz.getSimpleName() + "." + field);
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP field: " + field + " - " + t.getMessage()); }
     }
 }

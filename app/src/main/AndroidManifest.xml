@@ -12,7 +12,7 @@
         android:allowBackup="false"
         android:label="LSP-Real-Device">
 
-        <!-- 标准 Xposed 模块声明（LSPosed 依赖这些 meta-data 识别模块） -->
+        <!-- 标准 Xposed 模块声明 -->
         <meta-data
             android:name="xposedmodule"
             android:value="true" />
@@ -22,6 +22,17 @@
         <meta-data
             android:name="xposedminversion"
             android:value="82" />
+
+        <!-- 模拟器端日志查看器（桌面图标入口） -->
+        <activity
+            android:name=".LogViewerActivity"
+            android:exported="true"
+            android:label="设备指纹日志">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
     </application>
 

@@ -43,6 +43,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         P.put("fingerprint", "google/oriole/oriole:12/SP1A.210812.015/8123456:user/release-keys");
         P.put("serial", "0000000000000000"); P.put("imei", "860000000000000");
         P.put("imsi", "460000000000000"); P.put("simSerial", "8904600000000000000");
+        P.put("phoneNumber", "13800138000");
         P.put("androidId", "0000000000000001"); P.put("oaid", "00000000-0000-0000-0000-000000000001");
         P.put("macWifi", "02:00:00:00:00:00"); P.put("macBt", "02:00:00:00:00:00");
         P.put("operator", "46000"); P.put("operatorName", "China Mobile");
@@ -68,8 +69,8 @@ public class HookEntry implements IXposedHookLoadPackage {
         safeHook(tm, "getSubscriberId", P.get("imsi"));      // 替代 getImsi
         safeHook(tm, "getMeid", P.get("imei"));
         safeHook(tm, "getSimSerialNumber", P.get("simSerial"));
-        safeHook(tm, "getLine1Number", null);
-        safeHook(tm, "getVoiceMailNumber", null);
+        safeHook(tm, "getLine1Number", P.get("phoneNumber"));
+        safeHook(tm, "getVoiceMailNumber", P.get("phoneNumber"));
         safeHook(tm, "getNetworkOperator", P.get("operator"));
         safeHook(tm, "getNetworkOperatorName", P.get("operatorName"));
         safeHook(tm, "getSimOperator", P.get("operator"));

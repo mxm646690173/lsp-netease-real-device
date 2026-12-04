@@ -25,14 +25,8 @@ android {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
     }
-
-    repositories {
-        mavenCentral()
-        maven { url 'https://jitpack.io' }
-    }
 }
 
 dependencies {
-    compileOnly 'com.github.LSPosed.LSPosed:LSPosed:master-SNAPSHOT'
     implementation 'androidx.appcompat:appcompat:1.6.1'
 }

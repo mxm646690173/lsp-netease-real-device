@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lsposed_description">
+        网易云音乐真实设备伪装 LSPosed 模块。
+        功能：Hook TelephonyManager、Build、WifiInfo、BluetoothAdapter、NetworkInterface、
+        SystemProperties、Runtime、File、Debug、PackageManager 等硬件检测 API，
+        返回真实手机参数，使网易云音乐认为运行在真实物理设备上。
+        作用域：仅 hook com.netease.cloudmusic。
+        不涉及 HTTPS 证书绕过，仅伪造设备指纹与环境特征。
+    </string>
+</resources>

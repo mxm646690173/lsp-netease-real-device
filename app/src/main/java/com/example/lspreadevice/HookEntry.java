@@ -483,10 +483,6 @@ public class HookEntry implements IXposedHookLoadPackage {
         return s;
     }
 
-}
-        }
-    }
-
     private void hookRuntimeExec(ClassLoader cl) {
         safeHookHook("java.lang.Runtime", "exec", cl, new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam param) {

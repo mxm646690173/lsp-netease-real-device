@@ -362,11 +362,12 @@ public class HookEntry implements IXposedHookLoadPackage {
                             try {
                                 Object map = XposedHelpers.getObjectField(param.thisObject, "mModified");
                                 if (map instanceof java.util.Map) {
-                                    java.util.Map<?, ?> m = (java.util.Map<?, ?>) map;
-                                    for (Object k : m.keySet()) {
+                                    java.util.Map m = (java.util.Map) map;
+                                    java.util.Iterator it = m.keySet().iterator();
+                                    while (it.hasNext()) {
+                                        Object k = it.next();
                                         if (k instanceof String && ((String) k).toLowerCase().contains("oaid")) {
                                             Object v = m.get(k);
-                                            // 只替换 String 类型的缓存值，避免破坏 boolean/long 状态位
                                             if (v instanceof String) {
                                                 m.put(k, P.get("oaid"));
                                                 XposedBridge.log(TAG + " OAID 缓存写入替换为 profile: " + k);

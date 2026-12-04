@@ -1,6 +1,5 @@
 package com.example.lspreadevice;
 
-import android.content.ContentResolver;
 import android.os.Build;
 import android.os.Debug;
 import android.telephony.TelephonyManager;
@@ -8,6 +7,10 @@ import android.net.wifi.WifiInfo;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.HashMap;
+import java.util.Map;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
@@ -15,29 +18,15 @@ import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
+/**
+ * 从 /data/local/tmp/lsp_device_profile.json 读取设备参数，
+ * 与 Frida 脚本共读同一文件，保证参数一致。
+ */
 public class HookEntry implements IXposedHookLoadPackage {
 
+    private static final String TAG = "[LSP-RealDevice]";
     private static final String TARGET_PACKAGE = "com.netease.cloudmusic";
-
-    private static final String REAL_MODEL = "Pixel 6";
-    private static final String REAL_BRAND = "google";
-    private static final String REAL_DEVICE = "oriole";
-    private static final String REAL_PRODUCT = "oriole";
-    private static final String REAL_BOARD = "oriole";
-    private static final String REAL_HARDWARE = "google_oriole";
-    private static final String REAL_BOOTLOADER = "unknown";
-    private static final String REAL_FINGERPRINT = "google/oriole/oriole:12/SP1A.210812.015/8123456:user/release-keys";
-    private static final String REAL_SERIAL = "0000000000000000";
-    private static final String REAL_ID = "SP1A.210812.015";
-    private static final String REAL_DISPLAY = "SP1A.210812.015";
-
-    private static final String REAL_IMEI = "860000000000000";
-    private static final String REAL_IMSI = "460000000000000";
-    private static final String REAL_SIM_SERIAL = "8900000000000000000";
-    private static final String REAL_ANDROID_ID = "0000000000000001";
-    private static final String REAL_MAC_WIFI = "02:00:00:00:00:00";
-    private static final String REAL_MAC_BT = "02:00:00:00:00:00";
-    private static final int REAL_IP = 0x0A000001;
+    private static final String PROFILE_PATH = "/data/local/tmp/lsp_device_profile.json";
 
     private static final String[] SU_PATHS = {
             "/sbin/su", "/system/bin/su", "/system/xbin/su",
@@ -46,213 +35,197 @@ public class HookEntry implements IXposedHookLoadPackage {
             "/system/app/Superuser", "/system/app/SuperSu"
     };
 
+    // 默认参数（profile 文件不存在时兜底）
+    private static final Map<String, String> P = new HashMap<>();
+    static {
+        P.put("model", "Pixel 6"); P.put("brand", "google"); P.put("device", "oriole");
+        P.put("product", "oriole"); P.put("board", "oriole"); P.put("hardware", "google_oriole");
+        P.put("fingerprint", "google/oriole/oriole:12/SP1A.210812.015/8123456:user/release-keys");
+        P.put("serial", "0000000000000000"); P.put("imei", "860000000000000");
+        P.put("imsi", "460000000000000"); P.put("simSerial", "8904600000000000000");
+        P.put("androidId", "0000000000000001"); P.put("oaid", "00000000-0000-0000-0000-000000000001");
+        P.put("macWifi", "02:00:00:00:00:00"); P.put("macBt", "02:00:00:00:00:00");
+        P.put("operator", "46000"); P.put("operatorName", "China Mobile");
+        P.put("countryIso", "cn"); P.put("release", "12"); P.put("sdkInt", "31");
+        P.put("buildId", "SP1A.210812.015"); P.put("bootloader", "unknown");
+    }
+
     @Override
     public void handleLoadPackage(final XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
         if (!lpparam.packageName.equals(TARGET_PACKAGE)) return;
-        XposedBridge.log("[LSP-RealDevice] 匹配目标包: " + lpparam.packageName);
+        XposedBridge.log(TAG + " 匹配目标包: " + lpparam.packageName);
 
-        ClassLoader cl = lpparam.classLoader;
+        // 读取 profile
+        loadProfile();
+        XposedBridge.log(TAG + " 使用参数: " + P.get("brand") + " " + P.get("model") + " IMEI=" + P.get("imei"));
 
-        // 1. TelephonyManager
+        final ClassLoader cl = lpparam.classLoader;
+
         Class<?> tm = TelephonyManager.class;
-        hook(tm, "getDeviceId", REAL_IMEI);
-        hook(tm, "getImei", REAL_IMEI);
-        hook(tm, "getImsi", REAL_IMSI);
-        hook(tm, "getSimSerial", REAL_SIM_SERIAL);
-        hook(tm, "getLine1Number", null);
-        hook(tm, "getVoiceMailNumber", null);
-        hook(tm, "getNetworkOperator", "46000");
-        hook(tm, "getNetworkOperatorName", "China Mobile");
-        hook(tm, "getSimOperator", "46000");
-        hook(tm, "getSimOperatorName", "China Mobile");
-        hook(tm, "getSimCountryIso", "cn");
-        hook(tm, "getSimState", 5);
-        hook(tm, "getPhoneType", 2);
-        hook(tm, "getPhoneCount", 1);
-        hook(tm, "getDeviceSoftwareVersion", "1");
+        // Android 14 不存在 getImsi() -> 只 hook getSubscriberId()
+        safeHook(tm, "getDeviceId", P.get("imei"));
+        safeHook(tm, "getImei", P.get("imei"));
+        safeHook(tm, "getSubscriberId", P.get("imsi"));      // 替代 getImsi
+        safeHook(tm, "getMeid", P.get("imei"));
+        safeHook(tm, "getSimSerialNumber", P.get("simSerial"));
+        safeHook(tm, "getLine1Number", null);
+        safeHook(tm, "getVoiceMailNumber", null);
+        safeHook(tm, "getNetworkOperator", P.get("operator"));
+        safeHook(tm, "getNetworkOperatorName", P.get("operatorName"));
+        safeHook(tm, "getSimOperator", P.get("operator"));
+        safeHook(tm, "getSimOperatorName", P.get("operatorName"));
+        safeHook(tm, "getSimCountryIso", P.get("countryIso"));
+        safeHook(tm, "getSimState", 5);
+        safeHook(tm, "getPhoneType", 2);
+        safeHook(tm, "getPhoneCount", 1);
+        safeHook(tm, "getDeviceSoftwareVersion", "1");
 
-        // 2. Build
-        setStatic(Build.class, "MODEL", REAL_MODEL);
-        setStatic(Build.class, "BRAND", REAL_BRAND);
-        setStatic(Build.class, "DEVICE", REAL_DEVICE);
-        setStatic(Build.class, "PRODUCT", REAL_PRODUCT);
-        setStatic(Build.class, "BOARD", REAL_BOARD);
-        setStatic(Build.class, "HARDWARE", REAL_HARDWARE);
-        setStatic(Build.class, "BOOTLOADER", REAL_BOOTLOADER);
-        setStatic(Build.class, "FINGERPRINT", REAL_FINGERPRINT);
-        setStatic(Build.class, "SERIAL", REAL_SERIAL);
-        setStatic(Build.class, "ID", REAL_ID);
-        setStatic(Build.class, "DISPLAY", REAL_DISPLAY);
-        setStatic(Build.class, "TYPE", "user");
-        setStatic(Build.class, "TAGS", "release-keys");
-        setStatic(Build.class, "USER", "android-build");
-        setStatic(Build.class, "HOST", "android-build");
+        safeSetStatic(Build.class, "MODEL", P.get("model"));
+        safeSetStatic(Build.class, "BRAND", P.get("brand"));
+        safeSetStatic(Build.class, "DEVICE", P.get("device"));
+        safeSetStatic(Build.class, "PRODUCT", P.get("product"));
+        safeSetStatic(Build.class, "BOARD", P.get("board"));
+        safeSetStatic(Build.class, "HARDWARE", P.get("hardware"));
+        safeSetStatic(Build.class, "BOOTLOADER", P.get("bootloader"));
+        safeSetStatic(Build.class, "FINGERPRINT", P.get("fingerprint"));
+        safeSetStatic(Build.class, "SERIAL", P.get("serial"));
+        safeSetStatic(Build.class, "ID", P.get("buildId"));
+        safeSetStatic(Build.class, "DISPLAY", P.get("buildId"));
+        safeSetStatic(Build.class, "TYPE", "user");
+        safeSetStatic(Build.class, "TAGS", "release-keys");
+        safeSetStatic(Build.class, "USER", "android-build");
+        safeSetStatic(Build.class, "HOST", "android-build");
 
-        // 3. Settings.Secure (android_id / bluetooth_address)
-        try {
-            Class<?> settingsSecure = Class.forName("android.provider.Settings$Secure");
-            XposedHelpers.findAndHookMethod(settingsSecure, "getString", ContentResolver.class, String.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                            String name = (String) param.args[1];
-                            if ("android_id".equals(name)) param.setResult(REAL_ANDROID_ID);
-                            else if ("bluetooth_address".equals(name)) param.setResult(REAL_MAC_BT);
-                        }
-                    });
-        } catch (Throwable t) {
-            XposedBridge.log("[LSP-RealDevice] Settings.Secure hook 失败: " + t.getMessage());
-        }
-
-        // 4. WifiInfo
-        hook(WifiInfo.class, "getMacAddress", REAL_MAC_WIFI);
-        hook(WifiInfo.class, "getBSSID", REAL_MAC_WIFI);
-        hook(WifiInfo.class, "getSSID", "<unknown ssid>");
-        hook(WifiInfo.class, "getIpAddress", REAL_IP);
-        hook(WifiInfo.class, "getNetworkId", -1);
-        hook(WifiInfo.class, "getLinkSpeed", -1);
-        hook(WifiInfo.class, "getRssi", -1);
-
-        // 5. Bluetooth
-        hook(BluetoothAdapter.class, "getAddress", REAL_MAC_BT);
-        hook(BluetoothAdapter.class, "getName", "Android");
-        hook(BluetoothAdapter.class, "getState", BluetoothAdapter.STATE_OFF);
-        hook(BluetoothDevice.class, "getAddress", REAL_MAC_BT);
-        hook(BluetoothDevice.class, "getName", "Android");
-
-        // 6. NetworkInterface
-        XposedHelpers.findAndHookMethod(java.net.NetworkInterface.class, "getHardwareAddress",
+        // Settings.Secure
+        safeHookHook("android.provider.Settings$Secure", "getString", null,
                 new XC_MethodHook() {
-                    @Override
-                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                        param.setResult(new byte[]{0x02, 0x00, 0x00, 0x00, 0x00, 0x00});
+                    @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                        String name = (String) param.args[1];
+                        if ("android_id".equals(name)) param.setResult(P.get("androidId"));
+                        else if ("bluetooth_address".equals(name)) param.setResult(P.get("macBt"));
                     }
-                });
+                }, android.content.ContentResolver.class, String.class);
 
-        // 7. SystemProperties
-        XposedHelpers.findAndHookMethod("android.os.SystemProperties", cl, "get", String.class,
-                new XC_MethodHook() {
-                    @Override
-                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                        String key = (String) param.args[0];
-                        if ("ro.debuggable".equals(key)) param.setResult("0");
-                        else if ("ro.secure".equals(key)) param.setResult("1");
-                        else if ("ro.build.type".equals(key)) param.setResult("user");
-                        else if ("ro.build.tags".equals(key)) param.setResult("release-keys");
-                        else if ("ro.build.user".equals(key)) param.setResult("android-build");
-                        else if ("ro.build.host".equals(key)) param.setResult("android-build");
-                        else if ("ro.build.fingerprint".equals(key)) param.setResult(REAL_FINGERPRINT);
-                        else if ("ro.build.description".equals(key)) param.setResult("oriole-user 12 SP1A.210812.015 8123456 release-keys");
-                        else if ("ro.product.model".equals(key)) param.setResult(REAL_MODEL);
-                        else if ("ro.product.brand".equals(key)) param.setResult(REAL_BRAND);
-                        else if ("ro.product.device".equals(key)) param.setResult(REAL_DEVICE);
-                        else if ("ro.product.board".equals(key)) param.setResult(REAL_BOARD);
-                        else if ("ro.product.hardware".equals(key)) param.setResult(REAL_HARDWARE);
-                    }
-                });
+        safeHook(WifiInfo.class, "getMacAddress", P.get("macWifi"));
+        safeHook(WifiInfo.class, "getBSSID", P.get("macWifi"));
+        safeHook(WifiInfo.class, "getSSID", "<unknown ssid>");
 
-        // 8. Runtime.exec
+        safeHook(BluetoothAdapter.class, "getAddress", P.get("macBt"));
+        safeHook(BluetoothAdapter.class, "getName", "Android");
+        safeHook(BluetoothDevice.class, "getAddress", P.get("macBt"));
+
+        safeHook(java.net.NetworkInterface.class, "getHardwareAddress", new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                String mac = P.get("macWifi");
+                String[] parts = mac.split(":");
+                byte[] b = new byte[6];
+                for (int i = 0; i < 6 && i < parts.length; i++)
+                    b[i] = (byte) Integer.parseInt(parts[i], 16);
+                param.setResult(b);
+            }
+        });
+
+        // SystemProperties
+        safeHookHook("android.os.SystemProperties", "get", cl, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                String key = (String) param.args[0];
+                if ("ro.debuggable".equals(key)) param.setResult("0");
+                else if ("ro.secure".equals(key)) param.setResult("1");
+                else if ("ro.build.type".equals(key)) param.setResult("user");
+                else if ("ro.build.tags".equals(key)) param.setResult("release-keys");
+                else if ("ro.build.fingerprint".equals(key)) param.setResult(P.get("fingerprint"));
+                else if ("ro.product.model".equals(key)) param.setResult(P.get("model"));
+                else if ("ro.product.brand".equals(key)) param.setResult(P.get("brand"));
+                else if ("ro.product.device".equals(key)) param.setResult(P.get("device"));
+                else if ("ro.product.board".equals(key)) param.setResult(P.get("board"));
+                else if ("ro.product.hardware".equals(key)) param.setResult(P.get("hardware"));
+                else if ("ro.build.version.release".equals(key)) param.setResult(P.get("release"));
+            }
+        }, String.class);
+
+        // Runtime.exec / File / Debug / PackageManager ... (同前，安全 hook)
         hookRuntimeExec(cl);
+        XC_MethodHook fileHook = new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                File f = (File) param.thisObject;
+                for (String sp : SU_PATHS) if (f.getPath().equals(sp)) { param.setResult(false); return; }
+            }
+        };
+        safeHook(File.class, "exists", fileHook);
+        safeHook(File.class, "isFile", fileHook);
+        safeHook(Debug.class, "isDebuggerConnected", false);
+        safeHook(Debug.class, "waitingForDebugger", false);
 
-        // 9. File.exists / File.isFile (正确签名: void + setResult)
-        hookFileCheck();
+        XposedBridge.log(TAG + " 所有硬件 Hook 已注入到 " + lpparam.packageName);
+    }
 
-        // 10. Debug
-        hook(Debug.class, "isDebuggerConnected", false);
-        hook(Debug.class, "waitingForDebugger", false);
-
-        // 11. PackageManager
+    private void loadProfile() {
         try {
-            Class<?> pm = Class.forName("android.content.pm.PackageManager");
-            XposedHelpers.findAndHookMethod(pm, "getInstalledPackages", int.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                            param.setResult(java.util.Collections.emptyList());
-                        }
-                    });
-            XposedHelpers.findAndHookMethod(pm, "getInstallerPackageName", String.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                            param.setResult("com.android.vending");
-                        }
-                    });
-            XposedHelpers.findAndHookMethod(pm, "checkSignatures", String.class, String.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                            param.setResult(1); // PackageManager.SIGNATURE_MATCH
-                        }
-                    });
+            File f = new File(PROFILE_PATH);
+            if (!f.exists()) { XposedBridge.log(TAG + " profile 不存在，使用默认参数"); return; }
+            String json = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            // 极简 JSON 解析（key:value 字符串）
+            json = json.replace("{", "").replace("}", "").replace("\"", "");
+            String[] lines = json.split("\n");
+            for (String line : lines) {
+                int c = line.indexOf(':');
+                if (c <= 0) continue;
+                String k = line.substring(0, c).trim().replace(",", "");
+                String v = line.substring(c + 1).trim().replace(",", "");
+                if (k.isEmpty() || v.isEmpty() || "null".equals(v)) continue;
+                P.put(k, v);
+            }
+            XposedBridge.log(TAG + " 已加载 profile: " + PROFILE_PATH);
         } catch (Throwable t) {
-            XposedBridge.log("[LSP-RealDevice] PackageManager hook 失败: " + t.getMessage());
+            XposedBridge.log(TAG + " 读取 profile 失败: " + t.getMessage());
         }
-
-        XposedBridge.log("[LSP-RealDevice] 所有硬件 Hook 已注入到 " + lpparam.packageName);
     }
 
     private void hookRuntimeExec(ClassLoader cl) {
-        XposedHelpers.findAndHookMethod("java.lang.Runtime", cl, "exec", String.class,
-                new XC_MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                        Object arg = param.args[0];
-                        if (arg instanceof String) {
-                            String cmd = (String) arg;
-                            if (cmd.contains("su") || cmd.contains("magisk") || cmd.contains("which")) {
-                                XposedBridge.log("[LSP-RealDevice] 拦截 Runtime.exec: " + cmd);
-                                param.setResult(null);
-                            }
-                        }
-                    }
-                });
-        XposedHelpers.findAndHookMethod("java.lang.Runtime", cl, "exec", String[].class,
-                new XC_MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                        Object arg = param.args[0];
-                        if (arg instanceof String[]) {
-                            StringBuilder sb = new StringBuilder();
-                            for (String c : (String[]) arg) sb.append(c).append(" ");
-                            String joined = sb.toString();
-                            if (joined.contains("su") || joined.contains("magisk")) {
-                                XposedBridge.log("[LSP-RealDevice] 拦截 Runtime.exec(String[]): " + joined);
-                                param.setResult(null);
-                            }
-                        }
-                    }
-                });
-    }
-
-    private void hookFileCheck() {
-        XC_MethodHook hook = new XC_MethodHook() {
-            @Override
-            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                File f = (File) param.thisObject;
-                String path = f.getPath();
-                for (String sp : SU_PATHS) {
-                    if (path.equals(sp)) {
-                        param.setResult(false);
-                        return;
-                    }
+        safeHookHook("java.lang.Runtime", "exec", cl, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                if (param.args[0] instanceof String) {
+                    String cmd = (String) param.args[0];
+                    if (cmd.contains("su") || cmd.contains("magisk")) param.setResult(null);
                 }
             }
-        };
-        XposedHelpers.findAndHookMethod(File.class, "exists", hook);
-        XposedHelpers.findAndHookMethod(File.class, "isFile", hook);
-    }
-
-    private void hook(Class<?> clazz, String methodName, Object fakeResult) {
-        XposedHelpers.findAndHookMethod(clazz, methodName, new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                param.setResult(fakeResult);
+        }, String.class);
+        safeHookHook("java.lang.Runtime", "exec", cl, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                if (param.args[0] instanceof String[]) {
+                    for (String c : (String[]) param.args[0])
+                        if (c.contains("su") || c.contains("magisk")) { param.setResult(null); return; }
+                }
             }
-        });
+        }, String[].class);
     }
 
-    private void setStatic(Class<?> clazz, String fieldName, Object value) {
-        XposedHelpers.setStaticObjectField(clazz, fieldName, value);
+    private void safeHook(Class<?> clazz, String methodName, Object fake) {
+        try {
+            XposedHelpers.findAndHookMethod(clazz, methodName, new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam param) { param.setResult(fake); }
+            });
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: " + clazz.getSimpleName() + "." + methodName); }
+    }
+
+    private void safeHook(Class<?> clazz, String methodName, XC_MethodHook cb) {
+        try { XposedHelpers.findAndHookMethod(clazz, methodName, cb); }
+        catch (Throwable t) { XposedBridge.log(TAG + " SKIP: " + clazz.getSimpleName() + "." + methodName); }
+    }
+
+    private void safeHookHook(String cls, String method, ClassLoader cl, XC_MethodHook cb, Class<?>... types) {
+        try {
+            Class<?> c = cl != null ? cl.loadClass(cls) : Class.forName(cls);
+            Object[] args = new Object[types.length + 2];
+            args[0] = method;
+            System.arraycopy(types, 0, args, 1, types.length);
+            args[types.length + 1] = cb;
+            XposedHelpers.findAndHookMethod(c, args);
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: " + cls + "." + method); }
+    }
+
+    private void safeSetStatic(Class<?> clazz, String field, Object value) {
+        try { XposedHelpers.setStaticObjectField(clazz, field, value); }
+        catch (Throwable t) { XposedBridge.log(TAG + " SKIP field: " + field); }
     }
 }

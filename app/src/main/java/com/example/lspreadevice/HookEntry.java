@@ -181,6 +181,9 @@ public class HookEntry implements IXposedHookLoadPackage {
         // 15. OAID（通过反射 hook 常见 OAID SDK 类，存在才 hook）
         tryHookOaid(cl);
 
+        // 16. JNI 边界 Hook（Aegis/Caesar Native 与 Java 的桥梁，打印参数以便核对设备指纹一致性）
+        hookJniBoundary(cl);
+
         // Runtime.exec / File / Debug / PackageManager ... (同前，安全 hook)
         hookRuntimeExec(cl);
         XC_MethodHook fileHook = new XC_MethodHook() {
@@ -395,6 +398,54 @@ public class HookEntry implements IXposedHookLoadPackage {
     }
 
 
+
+    /**
+     * JNI 边界 Hook：AegisNative / APICryptor / CaesarsonCryptor 的 Java native 方法。
+     * Native so（libAegisSDK/libcaesar）通过这里与 Java 交换设备指纹和加密数据。
+     * 先打印所有参数（String 截断），确认设备信息是否经过 Java 层，再决定如何篡改。
+     */
+    private void hookJniBoundary(ClassLoader cl) {
+        String[] jniClasses = {
+                "com.aegis.sdk.AegisNative",
+                "com.netease.cloudmusic.crypto.caesar.APICryptor",
+                "com.netease.cloudmusic.crypto.caesarson.CaesarsonCryptor"
+        };
+        for (final String cn : jniClasses) {
+            try {
+                Class<?> c = cl.loadClass(cn);
+                java.lang.reflect.Method[] methods = c.getDeclaredMethods();
+                for (final java.lang.reflect.Method m : methods) {
+                    try {
+                        XposedBridge.hookMethod(m, new XC_MethodHook() {
+                            @Override
+                            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                                StringBuilder sb = new StringBuilder();
+                                Object[] args = param.args;
+                                if (args != null) {
+                                    for (int i = 0; i < args.length; i++) {
+                                        Object a = args[i];
+                                        if (a instanceof String) {
+                                            String s = (String) a;
+                                            if (s.length() > 160) s = s.substring(0, 160) + "...";
+                                            sb.append("[").append(i).append("]Str=").append(s).append(" ");
+                                        } else if (a != null) {
+                                            sb.append("[").append(i).append("]").append(a.getClass().getSimpleName()).append(" ");
+                                        } else {
+                                            sb.append("[").append(i).append("]null ");
+                                        }
+                                    }
+                                }
+                                XposedBridge.log(TAG + " JNI-CALL " + cn + "." + m.getName() + "(" + sb + ")");
+                            }
+                        });
+                        XposedBridge.log(TAG + " OK: JNI-hook " + cn + "." + m.getName());
+                    } catch (Throwable ignore) {}
+                }
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + " SKIP: JNI-class " + cn + " - " + t.getMessage());
+            }
+        }
+    }
 
     private void hookRuntimeExec(ClassLoader cl) {
         safeHookHook("java.lang.Runtime", "exec", cl, new XC_MethodHook() {

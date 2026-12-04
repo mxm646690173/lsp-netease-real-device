@@ -221,23 +221,46 @@ public class HookEntry implements IXposedHookLoadPackage {
     }
 
     private void tryHookOaid(ClassLoader cl) {
-        // 常见 OAID SDK 类：com.bun.miitmdid.core.MdidSdkHelper / com.asms.oaid.OaidHelper 等
+        // 基于 APK DEX 真实证据的 OAID 类：
+        //  - 网易自研：com.netease.cloudmusic.utils.OaidHelper / OaidManager / OaidMananger
+        //  - 网易自研：com.netease.cloudmusic.utils.oaid.MiitHelper (initEntry)
+        //  - 自研 identifier 框架：com.netease.epay.brick.dfs.identifier.oaid.impl.*Impl.doGet
+        //  - MSA 底层接口：com.bun.miitmdid.interfaces.IdSupplier / core.MdidSdkHelper
+        //  - 其他厂商：com.huawei.hms...opendevice / com.meizu.flyme.openidsdk / com.zuoyebang.iot.oaid
         String[] oaidClasses = {
+                "com.netease.cloudmusic.utils.OaidHelper",
+                "com.netease.cloudmusic.utils.OaidManager",
+                "com.netease.cloudmusic.utils.OaidMananger",
+                "com.netease.cloudmusic.utils.oaid.MiitHelper",
+                "com.netease.epay.brick.dfs.identifier.oaid.impl.VivoImpl",
+                "com.netease.epay.brick.dfs.identifier.oaid.impl.OppoImpl",
+                "com.netease.epay.brick.dfs.identifier.oaid.impl.HuaweiImpl",
+                "com.netease.epay.brick.dfs.identifier.oaid.impl.XiaomiImpl",
+                "com.bun.miitmdid.interfaces.IdSupplier",
+                "com.bun.miitmdid.core.MdidSdk",
                 "com.bun.miitmdid.core.MdidSdkHelper",
-                "com.asms.oaid.OaidHelper",
-                "com.netease.cloudmusic.util.OaidUtil"
+                "com.meizu.flyme.openidsdk.OpenIdHelper",
+                "com.zuoyebang.iot.oaid.OaidApi",
+                "com.heytap.openid.sdk.OpenIDSDK"
         };
+
         for (String cn : oaidClasses) {
             try {
-                Class<?> c = cl.loadClass(cn);
-                for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
+                final Class<?> c = cl.loadClass(cn);
+                java.lang.reflect.Method[] methods = c.getDeclaredMethods();
+                for (java.lang.reflect.Method m : methods) {
                     String mn = m.getName().toLowerCase();
-                    if ((mn.contains("oaid") || mn.contains("getid")) && m.getReturnType() == String.class) {
-                        XposedHelpers.findAndHookMethod(c, m.getName(), new XC_MethodHook() {
+                    Class<?> rt = m.getReturnType();
+                    // 返回 String 且方法名含 oaid/getid/identifier/doGet 的，强制返回 profile.oaid
+                    if (rt == String.class && (mn.contains("oaid") || mn.contains("getid") || mn.contains("identifier") || mn.contains("doget"))) {
+                        Object[] args = new Object[m.getParameterTypes().length + 1];
+                        System.arraycopy(m.getParameterTypes(), 0, args, 0, m.getParameterTypes().length);
+                        args[m.getParameterTypes().length] = new XC_MethodHook() {
                             @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                                 param.setResult(P.get("oaid"));
                             }
-                        });
+                        };
+                        XposedHelpers.findAndHookMethod(c, m.getName(), args);
                         XposedBridge.log(TAG + " OK: OAID " + cn + "." + m.getName());
                     }
                 }
@@ -245,6 +268,17 @@ public class HookEntry implements IXposedHookLoadPackage {
                 // 类不存在属正常，静默跳过
             }
         }
+
+        // 额外：hook MiitHelper.initEntry() 返回 true，确保 SDK 初始化成功路径
+        try {
+            XposedHelpers.findAndHookMethod("com.netease.cloudmusic.utils.oaid.MiitHelper", cl,
+                    "initEntry", new XC_MethodHook() {
+                        @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                            param.setResult(true);
+                        }
+                    });
+            XposedBridge.log(TAG + " OK: OAID MiitHelper.initEntry -> true");
+        } catch (Throwable ignore) {}
     }
 
     private void hookRuntimeExec(ClassLoader cl) {

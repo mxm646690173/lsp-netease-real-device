@@ -404,6 +404,11 @@ public class HookEntry implements IXposedHookLoadPackage {
      * Native so（libAegisSDK/libcaesar）通过这里与 Java 交换设备指纹和加密数据。
      * 先打印所有参数（String 截断），确认设备信息是否经过 Java 层，再决定如何篡改。
      */
+    /**
+     * JNI 边界 Hook：在参数进入 Native 加密前，把设备指纹替换为 profile 值。
+     * 证据：AegisNative.encrypt 收到 {"content":"oaid="...} / imei=null / androidId=xxx
+     * 这些是业务层拼好后传进来的，hook 这里 100% 保证 Native 侧看到的参数一致。
+     */
     private void hookJniBoundary(ClassLoader cl) {
         String[] jniClasses = {
                 "com.aegis.sdk.AegisNative",
@@ -419,20 +424,33 @@ public class HookEntry implements IXposedHookLoadPackage {
                         XposedBridge.hookMethod(m, new XC_MethodHook() {
                             @Override
                             protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                                StringBuilder sb = new StringBuilder();
                                 Object[] args = param.args;
-                                if (args != null) {
-                                    for (int i = 0; i < args.length; i++) {
-                                        Object a = args[i];
-                                        if (a instanceof String) {
-                                            String s = (String) a;
-                                            if (s.length() > 160) s = s.substring(0, 160) + "...";
-                                            sb.append("[").append(i).append("]Str=").append(s).append(" ");
-                                        } else if (a != null) {
-                                            sb.append("[").append(i).append("]").append(a.getClass().getSimpleName()).append(" ");
-                                        } else {
-                                            sb.append("[").append(i).append("]null ");
-                                        }
+                                if (args == null) return;
+
+                                // 只篡改 AegisNative.encrypt 的第一个 String 参数（JSON）
+                                if (cn.equals("com.aegis.sdk.AegisNative") && m.getName().equals("encrypt")
+                                        && args[0] instanceof String) {
+                                    String s = (String) args[0];
+                                    String orig = s;
+                                    s = sanitizeEncryptJson(s);
+                                    if (!orig.equals(s)) {
+                                        args[0] = s;
+                                        XposedBridge.log(TAG + " JNI-SANITIZED " + cn + ".encrypt");
+                                    }
+                                }
+
+                                // 日志（截断）
+                                StringBuilder sb = new StringBuilder();
+                                for (int i = 0; i < args.length; i++) {
+                                    Object a = args[i];
+                                    if (a instanceof String) {
+                                        String v = (String) a;
+                                        if (v.length() > 160) v = v.substring(0, 160) + "...";
+                                        sb.append("[").append(i).append("]Str=").append(v).append(" ");
+                                    } else if (a != null) {
+                                        sb.append("[").append(i).append("]").append(a.getClass().getSimpleName()).append(" ");
+                                    } else {
+                                        sb.append("[").append(i).append("]null ");
                                     }
                                 }
                                 XposedBridge.log(TAG + " JNI-CALL " + cn + "." + m.getName() + "(" + sb + ")");
@@ -444,6 +462,28 @@ public class HookEntry implements IXposedHookLoadPackage {
             } catch (Throwable t) {
                 XposedBridge.log(TAG + " SKIP: JNI-class " + cn + " - " + t.getMessage());
             }
+        }
+    }
+
+    /** 替换 AegisNative.encrypt 入参 JSON 中的设备指纹字段 */
+    private String sanitizeEncryptJson(String s) {
+        if (s == null) return s;
+        String oaid = P.get("oaid");
+        String imei = P.get("imei");
+        String androidId = P.get("androidId");
+        String deviceId = P.get("deviceId");
+        // oaid=（空） -> profile oaid
+        s = s.replaceAll("oaid=[^&\"]*", "oaid=" + oaid);
+        // imei=null
+        s = s.replaceAll("imei=[^&\"]*", "imei=" + imei);
+        // androidId=xxx
+        s = s.replaceAll("androidId=[^&\"]*", "androidId=" + androidId);
+        // deviceid=（url编码值） -> profile deviceId（仅当出现 deviceid=）
+        s = s.replaceAll("deviceid=[^&\"]*", "deviceid=" + deviceId);
+        return s;
+    }
+
+}
         }
     }
 

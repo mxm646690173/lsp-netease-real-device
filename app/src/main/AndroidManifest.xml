@@ -12,13 +12,16 @@
         android:allowBackup="false"
         android:label="LSP-Real-Device">
 
-        <service
-            android:name=".HookEntry"
-            android:exported="false">
-            <meta-data
-                android:name="lsposed.version"
-                android:value="1" />
-        </service>
+        <!-- 标准 Xposed 模块声明（LSPosed 依赖这些 meta-data 识别模块） -->
+        <meta-data
+            android:name="xposedmodule"
+            android:value="true" />
+        <meta-data
+            android:name="xposeddescription"
+            android:value="网易云音乐真实设备伪装模块" />
+        <meta-data
+            android:name="xposedminversion"
+            android:value="82" />
 
     </application>
 

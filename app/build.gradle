@@ -6,6 +6,16 @@ android {
     namespace 'com.example.lspreadevice'
     compileSdk 34
 
+    signingConfigs {
+        fixed {
+            storeFile file('lsp-signing.p12')
+            storeType 'PKCS12'
+            storePassword 'lsppassword123'
+            keyAlias 'lspkey'
+            keyPassword 'lsppassword123'
+        }
+    }
+
     defaultConfig {
         applicationId "com.example.lspreadevice"
         minSdk 24
@@ -17,7 +27,11 @@ android {
     buildTypes {
         release {
             minifyEnabled false
+            signingConfig signingConfigs.fixed
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            signingConfig signingConfigs.fixed
         }
     }
 

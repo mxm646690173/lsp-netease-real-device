@@ -1,0 +1,20 @@
+# Gradle
+.gradle/
+build/
+app/build/
+local.properties
+
+# 过时的 keystore（已改用 lsp-signing.p12）
+*.jks
+
+# 下载的临时文件
+lsposed.zip
+lsposed_src.zip
+lsposed_tmp/
+lsposed_src_tmp/
+gen_keystore.py
+gen_keystore_p12.py
+
+# IDE
+.idea/
+*.iml

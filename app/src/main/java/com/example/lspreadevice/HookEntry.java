@@ -149,8 +149,8 @@ public class HookEntry implements IXposedHookLoadPackage {
 
         // 12. DisplayMetrics 屏幕参数（风控高频项）
         try {
-            Class<?> dm = Class.forName("android.util.DisplayMetrics");
-            XposedHelpers.findAndHookMethod(dm, "getMetrics",
+            // 正确类：android.view.Display.getMetrics(DisplayMetrics)
+            XposedHelpers.findAndHookMethod("android.view.Display", cl, "getMetrics",
                     android.util.DisplayMetrics.class,
                     new XC_MethodHook() {
                         @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
@@ -161,11 +161,10 @@ public class HookEntry implements IXposedHookLoadPackage {
                             m.heightPixels = Integer.parseInt(P.get("screenHeight"));
                         }
                     });
-            XposedBridge.log(TAG + " OK: DisplayMetrics.getMetrics");
+            XposedBridge.log(TAG + " OK: Display.getMetrics");
         } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: DisplayMetrics - " + t.getMessage()); }
 
-        // 13. 基带版本
-        safeHook(tm, "getBaseband", P.get("baseband"));
+        // 13. 基带版本（Android 14 已移除 getBaseband，改用已 hook 的 getDeviceSoftwareVersion 覆盖）
 
         // 14. 基站信息 CellInfo（返回空列表，避免暴露真实基站位置）
         safeHook(tm, "getAllCellInfo", java.util.Collections.emptyList());

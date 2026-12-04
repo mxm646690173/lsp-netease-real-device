@@ -49,6 +49,9 @@ public class HookEntry implements IXposedHookLoadPackage {
         P.put("operator", "46000"); P.put("operatorName", "China Mobile");
         P.put("countryIso", "cn"); P.put("release", "12"); P.put("sdkInt", "31");
         P.put("buildId", "SP1A.210812.015"); P.put("bootloader", "unknown");
+        P.put("baseband", "M8996-APQ8064"); P.put("iccid", "89860000000000000000");
+        P.put("displayDensity", "480"); P.put("screenWidth", "1080"); P.put("screenHeight", "1920");
+        P.put("cellMcc", "460"); P.put("cellMnc", "00"); P.put("cellLac", "1000"); P.put("cellCid", "10000");
     }
 
     @Override
@@ -144,6 +147,41 @@ public class HookEntry implements IXposedHookLoadPackage {
             }
         }, String.class);
 
+        // 12. DisplayMetrics 屏幕参数（风控高频项）
+        try {
+            Class<?> dm = Class.forName("android.util.DisplayMetrics");
+            XposedHelpers.findAndHookMethod(dm, "getMetrics",
+                    android.util.DisplayMetrics.class,
+                    new XC_MethodHook() {
+                        @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                            android.util.DisplayMetrics m = (android.util.DisplayMetrics) param.args[0];
+                            m.density = Float.parseFloat(P.get("displayDensity")) / 160f;
+                            m.densityDpi = Integer.parseInt(P.get("displayDensity"));
+                            m.widthPixels = Integer.parseInt(P.get("screenWidth"));
+                            m.heightPixels = Integer.parseInt(P.get("screenHeight"));
+                        }
+                    });
+            XposedBridge.log(TAG + " OK: DisplayMetrics.getMetrics");
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: DisplayMetrics - " + t.getMessage()); }
+
+        // 13. 基带版本
+        safeHook(tm, "getBaseband", P.get("baseband"));
+
+        // 14. 基站信息 CellInfo（返回空列表，避免暴露真实基站位置）
+        safeHook(tm, "getAllCellInfo", java.util.Collections.emptyList());
+        // getCellLocation 返回 null：用显式 XC_MethodHook 避免 null 重载歧义
+        try {
+            XposedHelpers.findAndHookMethod(tm, "getCellLocation", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                    param.setResult(null);
+                }
+            });
+            XposedBridge.log(TAG + " OK: TelephonyManager.getCellLocation");
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: getCellLocation - " + t.getMessage()); }
+
+        // 15. OAID（通过反射 hook 常见 OAID SDK 类，存在才 hook）
+        tryHookOaid(cl);
+
         // Runtime.exec / File / Debug / PackageManager ... (同前，安全 hook)
         hookRuntimeExec(cl);
         XC_MethodHook fileHook = new XC_MethodHook() {
@@ -179,6 +217,33 @@ public class HookEntry implements IXposedHookLoadPackage {
             XposedBridge.log(TAG + " 已加载 profile: " + PROFILE_PATH);
         } catch (Throwable t) {
             XposedBridge.log(TAG + " 读取 profile 失败: " + t.getMessage());
+        }
+    }
+
+    private void tryHookOaid(ClassLoader cl) {
+        // 常见 OAID SDK 类：com.bun.miitmdid.core.MdidSdkHelper / com.asms.oaid.OaidHelper 等
+        String[] oaidClasses = {
+                "com.bun.miitmdid.core.MdidSdkHelper",
+                "com.asms.oaid.OaidHelper",
+                "com.netease.cloudmusic.util.OaidUtil"
+        };
+        for (String cn : oaidClasses) {
+            try {
+                Class<?> c = cl.loadClass(cn);
+                for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
+                    String mn = m.getName().toLowerCase();
+                    if ((mn.contains("oaid") || mn.contains("getid")) && m.getReturnType() == String.class) {
+                        XposedHelpers.findAndHookMethod(c, m.getName(), new XC_MethodHook() {
+                            @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                                param.setResult(P.get("oaid"));
+                            }
+                        });
+                        XposedBridge.log(TAG + " OK: OAID " + cn + "." + m.getName());
+                    }
+                }
+            } catch (Throwable ignore) {
+                // 类不存在属正常，静默跳过
+            }
         }
     }
 

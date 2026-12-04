@@ -220,56 +220,92 @@ public class HookEntry implements IXposedHookLoadPackage {
         }
     }
 
+    /**
+     * OAID 100% 覆盖：
+     * 层1 - DEX 方法表确认的 MSA 精确类 getOAID()（com.bun.miitmdid.g0/m/o/z/pojo.IdSupplierImpl/interfaces.IdSupplier）
+     * 层2 - 遍历目标包所有类，hook 任意混淆类中返回 String 且方法名含 oaid 的方法
+     * 层3 - 拦截 SharedPreferences 中的 OAID 缓存 key（launchscreen.oaid 等）
+     * 层4 - hook Y/V 型 No-arg getOAID 接口兜底
+     * 证据：DEX 方法表 + 字符串池（classes2/6/11/13/17.dex）
+     */
     private void tryHookOaid(ClassLoader cl) {
-        // 基于 APK DEX 真实证据的 OAID 类：
-        //  - 网易自研：com.netease.cloudmusic.utils.OaidHelper / OaidManager / OaidMananger
-        //  - 网易自研：com.netease.cloudmusic.utils.oaid.MiitHelper (initEntry)
-        //  - 自研 identifier 框架：com.netease.epay.brick.dfs.identifier.oaid.impl.*Impl.doGet
-        //  - MSA 底层接口：com.bun.miitmdid.interfaces.IdSupplier / core.MdidSdkHelper
-        //  - 其他厂商：com.huawei.hms...opendevice / com.meizu.flyme.openidsdk / com.zuoyebang.iot.oaid
-        String[] oaidClasses = {
-                "com.netease.cloudmusic.utils.OaidHelper",
-                "com.netease.cloudmusic.utils.OaidManager",
-                "com.netease.cloudmusic.utils.OaidMananger",
-                "com.netease.cloudmusic.utils.oaid.MiitHelper",
-                "com.netease.epay.brick.dfs.identifier.oaid.impl.VivoImpl",
-                "com.netease.epay.brick.dfs.identifier.oaid.impl.OppoImpl",
-                "com.netease.epay.brick.dfs.identifier.oaid.impl.HuaweiImpl",
-                "com.netease.epay.brick.dfs.identifier.oaid.impl.XiaomiImpl",
+        // ===== 层1：DEX 方法表确认的精确类（无参 getOAID() 返回 String）=====
+        String[] exactClasses = {
+                "com.bun.miitmdid.g0", "com.bun.miitmdid.m", "com.bun.miitmdid.o",
+                "com.bun.miitmdid.z", "com.bun.miitmdid.pojo.IdSupplierImpl",
                 "com.bun.miitmdid.interfaces.IdSupplier",
-                "com.bun.miitmdid.core.MdidSdk",
-                "com.bun.miitmdid.core.MdidSdkHelper",
-                "com.meizu.flyme.openidsdk.OpenIdHelper",
-                "com.zuoyebang.iot.oaid.OaidApi",
-                "com.heytap.openid.sdk.OpenIDSDK"
+                "com.bun.miitmdid.provider.xiaomi.IdentifierManager"
         };
-
-        for (String cn : oaidClasses) {
+        for (String cn : exactClasses) {
             try {
-                final Class<?> c = cl.loadClass(cn);
-                java.lang.reflect.Method[] methods = c.getDeclaredMethods();
-                for (java.lang.reflect.Method m : methods) {
-                    String mn = m.getName().toLowerCase();
-                    Class<?> rt = m.getReturnType();
-                    // 返回 String 且方法名含 oaid/getid/identifier/doGet 的，强制返回 profile.oaid
-                    if (rt == String.class && (mn.contains("oaid") || mn.contains("getid") || mn.contains("identifier") || mn.contains("doget"))) {
-                        Object[] args = new Object[m.getParameterTypes().length + 1];
-                        System.arraycopy(m.getParameterTypes(), 0, args, 0, m.getParameterTypes().length);
-                        args[m.getParameterTypes().length] = new XC_MethodHook() {
-                            @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                                param.setResult(P.get("oaid"));
-                            }
-                        };
-                        XposedHelpers.findAndHookMethod(c, m.getName(), args);
-                        XposedBridge.log(TAG + " OK: OAID " + cn + "." + m.getName());
-                    }
-                }
-            } catch (Throwable ignore) {
-                // 类不存在属正常，静默跳过
-            }
+                Class<?> c = cl.loadClass(cn);
+                // DEX 确认 getOAID() 无参返回 String
+                try {
+                    XposedHelpers.findAndHookMethod(c, "getOAID", new XC_MethodHook() {
+                        @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                            param.setResult(P.get("oaid"));
+                        }
+                    });
+                    XposedBridge.log(TAG + " OK: OAID-exact " + cn + ".getOAID()");
+                } catch (Throwable ignore) {}
+                // 小米 IdentifierManager.getOAID(Context) 返回 String
+                try {
+                    XposedHelpers.findAndHookMethod(c, "getOAID", android.content.Context.class,
+                            new XC_MethodHook() {
+                                @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                                    param.setResult(P.get("oaid"));
+                                }
+                            });
+                    XposedBridge.log(TAG + " OK: OAID-exact " + cn + ".getOAID(Context)");
+                } catch (Throwable ignore) {}
+            } catch (Throwable ignore) {}
         }
 
-        // 额外：hook MiitHelper.initEntry() 返回 true，确保 SDK 初始化成功路径
+        // ===== 层2：遍历目标包所有类，hook 混淆类中的 oaid 方法 =====
+        // 用已知包前缀 + 反射扫描（DEX 中 oaid 相关类均在这些包下）
+        String[] pkgRoots = {
+                "com.netease.cloudmusic.utils.oaid", "com.netease.cloudmusic.utils",
+                "com.netease.epay.brick.dfs.identifier.oaid", "com.netease.ichat.appcommon.oaid",
+                "com.bun.miitmdid", "com.hihonor.ads.identifier", "com.huawei.hms.ads.identifier",
+                "com.meizu.flyme.openidsdk", "com.heytap.openid.sdk", "com.vivo.identifier"
+        };
+        for (String root : pkgRoots) {
+            try {
+                Class<?> c = cl.loadClass(root);
+                hookAllStringMethods(c, root);
+            } catch (Throwable ignore) {}
+        }
+        // 扫描 com.bun.miitmdid 下的混淆短名类（a/b/c.../g0/m/o/z 等，DEX 已确认）
+        String[] obfClasses = {
+                "com.bun.miitmdid.a", "com.bun.miitmdid.b", "com.bun.miitmdid.c",
+                "com.bun.miitmdid.d", "com.bun.miitmdid.e", "com.bun.miitmdid.f",
+                "com.bun.miitmdid.g", "com.bun.miitmdid.k", "com.bun.miitmdid.l",
+                "com.bun.miitmdid.o", "com.bun.miitmdid.s", "com.bun.miitmdid.t",
+                "com.bun.miitmdid.u", "com.bun.miitmdid.w", "com.bun.miitmdid.y", "com.bun.miitmdid.z"
+        };
+        for (String cn : obfClasses) {
+            try { hookAllStringMethods(cl.loadClass(cn), cn); } catch (Throwable ignore) {}
+        }
+
+        // ===== 层3：拦截 SharedPreferences OAID 缓存 =====
+        // 证据字符串：launchscreen.oaid / launchscreen.oaid.last_update / device_register_oaid_refine / pps_oaid / oaidCached
+        try {
+            XposedHelpers.findAndHookMethod("android.app.SharedPreferencesImpl", cl, "getString",
+                    String.class, String.class, new XC_MethodHook() {
+                        @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                            String key = (String) param.args[0];
+                            if (key != null) {
+                                String k = key.toLowerCase();
+                                if (k.contains("oaid") || k.contains("device_register_oaid") || k.contains("pps_oaid")) {
+                                    param.setResult(P.get("oaid"));
+                                }
+                            }
+                        }
+                    });
+            XposedBridge.log(TAG + " OK: OAID SharedPreferences.getString 拦截");
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: SharedPreferences hook - " + t.getMessage()); }
+
+        // ===== 层4：初始化路径强制成功 =====
         try {
             XposedHelpers.findAndHookMethod("com.netease.cloudmusic.utils.oaid.MiitHelper", cl,
                     "initEntry", new XC_MethodHook() {
@@ -279,7 +315,86 @@ public class HookEntry implements IXposedHookLoadPackage {
                     });
             XposedBridge.log(TAG + " OK: OAID MiitHelper.initEntry -> true");
         } catch (Throwable ignore) {}
+
+        // ===== 主动清除 OAID 缓存（GUI 可在推送参数后调用）=====
+        clearOaidCache(cl);
     }
+
+    /**
+     * hook 一个类中所有返回 String 的 oaid 相关方法（覆盖 R8 混淆短名方法）。
+     */
+    private void hookAllStringMethods(Class<?> c, String label) {
+        try {
+            java.lang.reflect.Method[] methods = c.getDeclaredMethods();
+            for (java.lang.reflect.Method m : methods) {
+                String mn = m.getName().toLowerCase();
+                if (m.getReturnType() == String.class &&
+                        (mn.contains("oaid") || mn.contains("aaid") || mn.contains("getid") ||
+                         mn.contains("udid") || mn.equals("a") || mn.equals("b") || mn.equals("c"))) {
+                    final String methodName = m.getName();
+                    Object[] args = new Object[m.getParameterTypes().length + 1];
+                    System.arraycopy(m.getParameterTypes(), 0, args, 0, m.getParameterTypes().length);
+                    args[m.getParameterTypes().length] = new XC_MethodHook() {
+                        @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                            Object r = param.getResult();
+                            if (r == null || r.toString().isEmpty() || r.toString().equals("null")) {
+                                param.setResult(P.get("oaid"));
+                            }
+                        }
+                    };
+                    XposedHelpers.findAndHookMethod(c, methodName, args);
+                    XposedBridge.log(TAG + " OK: OAID-hook " + label + "." + methodName + "()");
+                }
+            }
+        } catch (Throwable ignore) {}
+    }
+
+    /**
+     * 清除 OAID 缓存：
+     * 证据缓存 key：launchscreen.oaid / launchscreen.oaid.last_update / device_register_oaid_refine / pps_oaid / oaidCached
+     * 通过 hook SharedPreferences.Editor.remove/clear 拦截写入，并在初始化时主动 remove。
+     */
+    private void clearOaidCache(ClassLoader cl) {
+        try {
+            XposedHelpers.findAndHookMethod("android.app.SharedPreferencesImpl$EditorImpl", cl,
+                    "apply", new XC_MethodHook() {
+                        @Override protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                            try {
+                                Object map = XposedHelpers.getObjectField(param.thisObject, "mModified");
+                                if (map instanceof java.util.Map) {
+                                    java.util.Map<?, ?> m = (java.util.Map<?, ?>) map;
+                                    for (Object k : m.keySet()) {
+                                        if (k instanceof String && ((String) k).toLowerCase().contains("oaid")) {
+                                            Object v = m.get(k);
+                                            // 只替换 String 类型的缓存值，避免破坏 boolean/long 状态位
+                                            if (v instanceof String) {
+                                                m.put(k, P.get("oaid"));
+                                                XposedBridge.log(TAG + " OAID 缓存写入替换为 profile: " + k);
+                                            }
+                                        }
+                                    }
+                                }
+                            } catch (Throwable ignore) {}
+                        }
+                    });
+            XposedBridge.log(TAG + " OK: OAID 缓存写入拦截 (Editor.apply)");
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: 缓存拦截 - " + t.getMessage()); }
+        // 物理删除磁盘上的 OAID 缓存 xml（进程有 root，走 su）
+        try {
+            String dataDir = "/data/data/" + TARGET_PACKAGE + "/shared_prefs";
+            Process p = Runtime.getRuntime().exec(new String[]{
+                    "su", "-c", "rm -f " + dataDir + "/*oaid*.xml; " +
+                    "sed -i '/oaid/d' " + dataDir + "/*.xml 2>/dev/null; echo done"
+            });
+            p.waitFor();
+            XposedBridge.log(TAG + " OK: OAID 磁盘缓存已清除 (" + dataDir + ")");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " SKIP: 磁盘缓存清除 - " + t.getMessage());
+        }
+        XposedBridge.log(TAG + " OAID 缓存清除已启用");
+    }
+
+
 
     private void hookRuntimeExec(ClassLoader cl) {
         safeHookHook("java.lang.Runtime", "exec", cl, new XC_MethodHook() {

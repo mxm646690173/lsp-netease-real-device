@@ -50,6 +50,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         P.put("countryIso", "cn"); P.put("release", "12"); P.put("sdkInt", "31");
         P.put("buildId", "SP1A.210812.015"); P.put("bootloader", "unknown");
         P.put("baseband", "M8996-APQ8064"); P.put("iccid", "89860000000000000000");
+        P.put("cpuType", "qcom"); P.put("cpuModel", "sm8750");
         P.put("displayDensity", "480"); P.put("screenWidth", "1080"); P.put("screenHeight", "1920");
         P.put("cellMcc", "460"); P.put("cellMnc", "00"); P.put("cellLac", "1000"); P.put("cellCid", "10000");
     }
@@ -466,65 +467,134 @@ public class HookEntry implements IXposedHookLoadPackage {
                 XposedBridge.log(TAG + " SKIP: JNI-class " + cn + " - " + t.getMessage());
             }
         }
-    }
-
-    /** 替换 AegisNative.encrypt 入参 JSON 中的设备指纹字段 */
+    /** 通用 JNI 入参清理：把 AegisNative.encrypt 的 JSON/query 中设备字段替换为 profile 值。 */
     private String sanitizeEncryptJson(String s) {
         if (s == null) return s;
-        String oaid = P.get("oaid");
-        String imei = P.get("imei");
-        String androidId = P.get("androidId");
-        String deviceId = P.get("deviceId");
-        String width = P.get("screenWidth");
-        String height = P.get("screenHeight");
-        String density = P.get("displayDensity");
-
-        // 1) 普通 query 参数：oaid= / imei= / androidId= / deviceid=
-        s = s.replaceAll("oaid=[^&\"]*", "oaid=" + oaid);
-        s = s.replaceAll("imei=[^&\"]*", "imei=" + imei);
-        s = s.replaceAll("androidId=[^&\"]*", "androidId=" + androidId);
-        s = s.replaceAll("deviceid=[^&\"]*", "deviceid=" + deviceId);
-
-        // 2) URL 编码 JSON 中的空 oaid：%22oaid%22%3A%22%22
-        s = s.replace("%22oaid%22%3A%22%22", "%22oaid%22%3A%22" + oaid + "%22");
-        // 兼容未编码 JSON
-        s = s.replace("\"oaid\":\"\"", "\"oaid\":\"" + oaid + "\"");
-
-        // 3) 分辨率：URL 编码 JSON 中 width/height/density
-        if (width != null) {
-            s = replaceNumberAfterLiteral(s, "%22width%22%3A", width);
-            s = replaceNumberAfterLiteral(s, "\"width\":", width);
+        String[] queryKeys = {"oaid","imei","androidId","deviceid","imsi","phoneNumber","brand","model","operator","carrier","serial","baseband","cpuType","cpuModel","QCOMVersion","wifiMac","macAddress"};
+        for (String key : queryKeys) {
+            String v = P.get(profileFieldForAlias(key));
+            if (v != null) s = replaceQueryParam(s, key, v);
         }
-        if (height != null) {
-            s = replaceNumberAfterLiteral(s, "%22height%22%3A", height);
-            s = replaceNumberAfterLiteral(s, "\"height\":", height);
+        String[] jsonAliases = {"oaid","imei","androidId","deviceId","deviceid","imsi","simSerial","iccid","phoneNumber","macWifi","macBt","serial","model","brand","device","product","board","hardware","cpuType","cpuModel","QCOMVersion","android_cpuProperties","bootloader","fingerprint","buildId","baseband","release","sdkInt","operator","operatorName","countryIso","language","timezone","terminal","carrier","phoneModel","phoneBrand"};
+        for (String alias : jsonAliases) {
+            String v = P.get(profileFieldForAlias(alias));
+            if (v != null) s = replaceJsonStringValue(s, alias, v);
         }
-        if (density != null) {
-            s = replaceNumberAfterLiteral(s, "%22density%22%3A", density);
-            s = replaceNumberAfterLiteral(s, "\"density\":", density);
+        if (P.get("screenWidth") != null) {
+            s = replaceNumberAfterLiteral(s, "%22width%22%3A", P.get("screenWidth"));
+            s = replaceNumberAfterLiteral(s, "\"width\":", P.get("screenWidth"));
+        }
+        if (P.get("screenHeight") != null) {
+            s = replaceNumberAfterLiteral(s, "%22height%22%3A", P.get("screenHeight"));
+            s = replaceNumberAfterLiteral(s, "\"height\":", P.get("screenHeight"));
+        }
+        if (P.get("displayDensity") != null) {
+            s = replaceNumberAfterLiteral(s, "%22density%22%3A", P.get("displayDensity"));
+            s = replaceNumberAfterLiteral(s, "\"density\":", P.get("displayDensity"));
+        }
+        if (P.get("sdkInt") != null) {
+            s = replaceNumberAfterLiteral(s, "%22sdkInt%22%3A", P.get("sdkInt"));
+            s = replaceNumberAfterLiteral(s, "\"sdkInt\":", P.get("sdkInt"));
+        }
+        if (P.get("simState") != null) {
+            s = replaceNumberAfterLiteral(s, "%22simState%22%3A", P.get("simState"));
+            s = replaceNumberAfterLiteral(s, "\"simState\":", P.get("simState"));
+        }
+        if (P.get("cpuModel") != null) s = replaceJsonArrayFirstString(s, "android_cpuProperties", P.get("cpuModel"));
+        String brand = P.get("brand");
+        if (brand != null) {
+            s = s.replace("%22name%22%3A%22SamSung%22%2C%22ma%22%3A%22samsung%22", "%22name%22%3A%22" + brand + "%22%2C%22ma%22%3A%22" + brand.toLowerCase() + "%22");
+            s = s.replace("\"name\":\"SamSung\",\"ma\":\"samsung\"", "\"name\":\"" + brand + "\",\"ma\":\"" + brand.toLowerCase() + "\"");
         }
         return s;
     }
 
-    /** 不用正则：找到字面量前缀后，替换其后的连续数字 */
-    private String replaceNumberAfterLiteral(String s, String prefix, String value) {
-        if (s == null || prefix == null || value == null) return s;
+    private String profileFieldForAlias(String alias) {
+        if (alias == null) return null;
+        if (alias.equals("QCOMVersion") || alias.equals("android_cpuProperties") || alias.equals("cpuModel")) return "cpuModel";
+        if (alias.equals("wifiMac") || alias.equals("macAddress")) return "macWifi";
+        if (alias.equals("carrier")) return "operatorName";
+        if (alias.equals("phoneModel") || alias.equals("terminal")) return "model";
+        if (alias.equals("phoneBrand")) return "brand";
+        if (alias.equals("deviceid")) return "deviceId";
+        return alias;
+    }
+
+    private String replaceQueryParam(String s, String key, String value) {
+        if (s == null || key == null || value == null) return s;
+        String prefix = key + "=";
         int idx = 0;
         while ((idx = s.indexOf(prefix, idx)) >= 0) {
             int start = idx + prefix.length();
-            int end = start;
-            while (end < s.length() && Character.isDigit(s.charAt(end))) end++;
-            if (end > start) {
-                s = s.substring(0, start) + value + s.substring(end);
+            int stop = start;
+            while (stop < s.length()) {
+                char c = s.charAt(stop);
+                if (c == '&' || c == '"' || c == ' ' || c == '}') break;
+                stop++;
+            }
+            s = s.substring(0, start) + value + s.substring(stop);
+            idx = start + value.length();
+        }
+        return s;
+    }
+
+    private String replaceJsonStringValue(String s, String key, String value) {
+        if (s == null || key == null || value == null) return s;
+        String[] prefixes = {"%22" + key + "%22%3A%22", "\"" + key + "\":\""};
+        for (String prefix : prefixes) {
+            int idx = 0;
+            while ((idx = s.indexOf(prefix, idx)) >= 0) {
+                int start = idx + prefix.length();
+                int e1 = s.indexOf("%22", start);
+                int e2 = s.indexOf("\"", start);
+                int stop = -1;
+                if (e1 >= 0 && e2 >= 0) stop = Math.min(e1, e2);
+                else if (e1 >= 0) stop = e1;
+                else if (e2 >= 0) stop = e2;
+                if (stop < 0) break;
+                s = s.substring(0, start) + value + s.substring(stop);
                 idx = start + value.length();
-            } else {
-                idx = start;
             }
         }
         return s;
     }
 
-    /**
+    private String replaceJsonArrayFirstString(String s, String key, String value) {
+        if (s == null || key == null || value == null) return s;
+        String[] prefixes = {"%22" + key + "%22%3A%5B%22", "\"" + key + "\":[\""};
+        for (String prefix : prefixes) {
+            int idx = 0;
+            while ((idx = s.indexOf(prefix, idx)) >= 0) {
+                int start = idx + prefix.length();
+                int e1 = s.indexOf("%22", start);
+                int e2 = s.indexOf("\"", start);
+                int stop = -1;
+                if (e1 >= 0 && e2 >= 0) stop = Math.min(e1, e2);
+                else if (e1 >= 0) stop = e1;
+                else if (e2 >= 0) stop = e2;
+                if (stop < 0) break;
+                s = s.substring(0, start) + value + s.substring(stop);
+                idx = start + value.length();
+            }
+        }
+        return s;
+    }
+
+    private String replaceNumberAfterLiteral(String s, String prefix, String value) {
+        if (s == null || prefix == null || value == null) return s;
+        int idx = 0;
+        while ((idx = s.indexOf(prefix, idx)) >= 0) {
+            int start = idx + prefix.length();
+            int stop = start;
+            while (stop < s.length() && Character.isDigit(s.charAt(stop))) stop++;
+            if (stop > start) {
+                s = s.substring(0, start) + value + s.substring(stop);
+                idx = start + value.length();
+            } else idx = start;
+        }
+        return s;
+    }
+
      * 模拟器检测绕过。
      * 证据（classes16.dex）：
      *  Lcom/netease/lava/nertc/base/device/EmulatorCheckUtil.checkIsRunningInEmulator(ZL) -> boolean

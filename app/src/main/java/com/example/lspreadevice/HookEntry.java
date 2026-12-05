@@ -171,6 +171,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookEmulatorCheck(cl);
         hookExtraEmulatorChecks(cl);
         hookOnePass(cl);
+        hookMobsecDeviceSources(cl);
         hookRuntime(cl);
 
         XC_MethodHook fileHook=new XC_MethodHook(){
@@ -473,6 +474,77 @@ public class HookEntry implements IXposedHookLoadPackage {
                     if(v == null || v.isEmpty()) f.set(result, phone);
                 }
             }
+        } catch(Throwable ignore) {}
+    }
+
+    /**
+     * 让 MobSec / 性能 SDK 的 Java 层设备采集返回 profile 值。
+     * 这些 getter 是 Native token 生成的输入源之一。
+     */
+    private void hookMobsecDeviceSources(ClassLoader cl) {
+        // 1) 性能 SDK DeviceInfo：CPU / 存储
+        try {
+            Class<?> c = cl.loadClass("com.netease.mam.agent.performance.common.DeviceInfo");
+            hookReturn(c, "getCpuModelName", P.get("cpuModel"));
+            hookReturn(c, "getMaxCpuFreq", "3200000");
+            hookReturn(c, "getMinCpuFreq", "300000");
+            hookReturn(c, "getNumCores", 8);
+            hookReturn(c, "getTotalInnerStorage", 128L * 1024 * 1024 * 1024L);
+            hookReturn(c, "getAvailableInnerStorage", 64L * 1024 * 1024 * 1024L);
+            XposedBridge.log(TAG + " OK: MobSec DeviceInfo getters hooked");
+        } catch(Throwable t) { XposedBridge.log(TAG + " SKIP: MobSec DeviceInfo - " + t.getMessage()); }
+
+        // 2) CpuCollector
+        try {
+            Class<?> c = cl.loadClass("com.netease.mam.agent.performance.common.CpuCollector");
+            hookReturn(c, "provideCpuInfo", P.get("cpuModel"));
+            XposedBridge.log(TAG + " OK: CpuCollector.provideCpuInfo hooked");
+        } catch(Throwable t) { XposedBridge.log(TAG + " SKIP: CpuCollector - " + t.getMessage()); }
+
+        // 3) WatchMan.getDeviceId：返回 profile.deviceId
+        try {
+            Class<?> c = cl.loadClass("com.netease.mobsec.WatchMan");
+            XposedBridge.hookAllMethods(c, "getDeviceId", new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    Object r = p.getResult();
+                    if (r == null || String.valueOf(r).isEmpty()) p.setResult(P.get("deviceId"));
+                }
+            });
+            XposedBridge.log(TAG + " OK: WatchMan.getDeviceId hooked");
+        } catch(Throwable t) { XposedBridge.log(TAG + " SKIP: WatchMan - " + t.getMessage()); }
+
+        // 4) NEDeviceID.getWifi：返回 profile 的 wifi 信息（若返回 Map/Bundle 则只尝试字符串字段）
+        try {
+            Class<?> c = cl.loadClass("com.netease.is.deviceid.NEDeviceID");
+            XposedBridge.hookAllMethods(c, "getWifi", new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    Object r = p.getResult();
+                    if (r == null) return;
+                    java.lang.reflect.Field[] fs = r.getClass().getDeclaredFields();
+                    for (java.lang.reflect.Field f : fs) {
+                        try {
+                            String n = f.getName().toLowerCase();
+                            if (f.getType() == String.class && (n.contains("mac") || n.contains("bssid") || n.contains("ssid"))) {
+                                f.setAccessible(true);
+                                if (n.contains("bssid")) f.set(r, P.get("macWifi"));
+                                else if (n.contains("mac")) f.set(r, P.get("macWifi"));
+                                else f.set(r, "<unknown ssid>");
+                            }
+                        } catch(Throwable ignore) {}
+                    }
+                }
+            });
+            XposedBridge.log(TAG + " OK: NEDeviceID.getWifi hooked");
+        } catch(Throwable t) { XposedBridge.log(TAG + " SKIP: NEDeviceID - " + t.getMessage()); }
+    }
+
+    private void hookReturn(Class<?> c, String method, Object value) {
+        try {
+            XposedBridge.hookAllMethods(c, method, new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    p.setResult(value);
+                }
+            });
         } catch(Throwable ignore) {}
     }
 

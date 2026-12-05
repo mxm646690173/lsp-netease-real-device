@@ -417,8 +417,9 @@ public class HookEntry implements IXposedHookLoadPackage {
 
     /** 一键登录取号（URS OnePass SDK）：模拟器无运营商网关，改为返回 profile.phoneNumber */
     private void hookOnePass(ClassLoader cl) {
-        String phone = P.get("phoneNumber");
-        if (phone == null) phone = "13800138000";
+        String phoneTmp = P.get("phoneNumber");
+        if (phoneTmp == null) phoneTmp = "13800138000";
+        final String phone = phoneTmp;
 
         // 1) OnePassLoginTicket.getMobile() 直接改返回值
         try {
@@ -435,7 +436,8 @@ public class HookEntry implements IXposedHookLoadPackage {
             "com.netease.urs.android.sfl.OnePassSdk",
             "com.netease.urs.android.sfl.UninitializedOnePassSdk"
         };
-        for(String cn : classes) {
+        for(String cnTmp : classes) {
+            final String cn = cnTmp;
             try {
                 Class<?> c = cl.loadClass(cn);
                 XposedBridge.hookAllMethods(c, "tryGetPhoneNumber", new XC_MethodHook(){

@@ -421,19 +421,26 @@ public class HookEntry implements IXposedHookLoadPackage {
         if (phoneTmp == null) phoneTmp = "13800138000";
         final String phone = phoneTmp;
 
-        // 1) OnePassLoginTicket.getMobile() 直接改返回值
-        try {
-            Class<?> c = cl.loadClass("com.netease.loginapi.expose.OnePassLoginTicket");
-            XposedHelpers.findAndHookMethod(c, "getMobile", new XC_MethodHook(){
-                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable { p.setResult(phone); }
-            });
-            XposedBridge.log(TAG + " OK: OnePassLoginTicket.getMobile -> " + phone);
-        } catch(Throwable t) { XposedBridge.log(TAG + " SKIP: OnePassLoginTicket.getMobile - " + t.getMessage()); }
+        // 1) hook OnePassLoginTicket 的具体实现类（接口/抽象类不能直接 hook）
+        // DEX 证据：La/a/a/b/h/c/a;.getMobile()L (acc 0x1 public)
+        String[] mobileImpls = {
+            "a.a.a.b.h.c.a",
+            "com.netease.loginapi.expose.OnePassLoginTicket",
+            "com.netease.urs.model.URSPhoneAccount"
+        };
+        for(String mi : mobileImpls) {
+            try {
+                Class<?> c = cl.loadClass(mi);
+                XposedBridge.hookAllMethods(c, "getMobile", new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable { p.setResult(phone); }
+                });
+                XposedBridge.log(TAG + " OK: getMobile impl " + mi);
+            } catch(Throwable ignore) {}
+        }
 
         // 2) tryGetPhoneNumber / getOnePassLoginTicket：调用原方法后，把结果对象里的 mobile/ticket 字段改掉
         String[] classes = {
             "com.netease.urs.android.sfl.OnePassSdkImpl",
-            "com.netease.urs.android.sfl.OnePassSdk",
             "com.netease.urs.android.sfl.UninitializedOnePassSdk"
         };
         for(String cnTmp : classes) {

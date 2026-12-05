@@ -262,12 +262,14 @@ public class HookEntry implements IXposedHookLoadPackage {
     private String sanitize(String s) {
         if(s==null)return s;
         String[] keys={"oaid","imei","androidId","deviceid","imsi","phoneNumber","brand","model",
-            "operator","carrier","serial","baseband","cpuType","cpuModel","QCOMVersion","wifiMac","macAddress"};
+            "operator","carrier","serial","baseband","cpuType","cpuModel","QCOMVersion","wifiMac","macAddress",
+            "cpuAbi","cpuAbiList","abi","abiList","primaryCpuAbi"};
         for(String k:keys){String v=P.get(alias(k));if(v!=null)s=replaceQuery(s,k,v);}
         String[] js={"oaid","imei","androidId","deviceId","deviceid","imsi","simSerial","iccid","phoneNumber",
             "macWifi","macBt","serial","model","brand","device","product","board","hardware","cpuType","cpuModel",
             "QCOMVersion","android_cpuProperties","bootloader","fingerprint","buildId","baseband","release","sdkInt",
-            "operator","operatorName","countryIso","language","timezone","terminal","carrier","phoneModel","phoneBrand"};
+            "operator","operatorName","countryIso","language","timezone","terminal","carrier","phoneModel","phoneBrand",
+            "cpuAbi","cpuAbiList","abi","abiList","primaryCpuAbi","cpu_abi"};
         for(String k:js){String v=P.get(alias(k));if(v!=null)s=replaceJson(s,k,v);}
         if(P.get("screenWidth")!=null)s=replaceNum(s,"%22width%22%3A",P.get("screenWidth"));
         if(P.get("screenHeight")!=null)s=replaceNum(s,"%22height%22%3A",P.get("screenHeight"));
@@ -282,6 +284,8 @@ public class HookEntry implements IXposedHookLoadPackage {
 
     private String alias(String k){
         if(k.equals("QCOMVersion")||k.equals("android_cpuProperties")||k.equals("cpuModel"))return "cpuModel";
+        if(k.equals("cpuAbi")||k.equals("abi")||k.equals("primaryCpuAbi")||k.equals("cpu_abi"))return "cpuAbi";
+        if(k.equals("cpuAbiList")||k.equals("abiList"))return "cpuAbiList";
         if(k.equals("wifiMac")||k.equals("macAddress"))return "macWifi";
         if(k.equals("carrier"))return "operatorName";
         if(k.equals("phoneModel")||k.equals("terminal"))return "model";

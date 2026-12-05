@@ -246,7 +246,8 @@ public class HookEntry implements IXposedHookLoadPackage {
                                 }
                                 if(cn.equals("com.aegis.sdk.AegisNative")&&m.getName().equals("initializeEngine")){
                                     for(int j=0;j<a.length;j++){ if(a[j] instanceof String) a[j]=sanitizeUserAgent((String)a[j]); }
-                                    XposedBridge.log(TAG+" JNI-SANITIZED AegisNative.initializeEngine UA");
+                                    if(a.length>2 && a[2] instanceof String) a[2]=sanitizeInitParam2((String)a[2]);
+                                    XposedBridge.log(TAG+" JNI-SANITIZED AegisNative.initializeEngine UA+MAC");
                                 }
                                 StringBuilder sb=new StringBuilder();
                                 for(int i=0;i<a.length;i++){
@@ -262,6 +263,27 @@ public class HookEntry implements IXposedHookLoadPackage {
                 }
             }catch(Throwable t){}
         }
+    }
+
+    /** initializeEngine param[2] 是 base64(imei\tMAC\tandroidId\tID)，把真实 MAC 换成 profile.macWifi */
+    private String sanitizeInitParam2(String s) {
+        if(s==null)return s;
+        String mac=P.get("macWifi");
+        if(mac==null)return s;
+        try {
+            String urlDec=java.net.URLDecoder.decode(s,"UTF-8");
+            byte[] raw=android.util.Base64.decode(urlDec,android.util.Base64.DEFAULT);
+            String text=new String(raw,"UTF-8");
+            String[] parts=text.split("\t",-1);
+            if(parts.length>=2 && parts[1].matches("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")){
+                parts[1]=mac;
+                StringBuilder sb=new StringBuilder();
+                for(int i=0;i<parts.length;i++){ if(i>0)sb.append('\t'); sb.append(parts[i]); }
+                String enc=android.util.Base64.encodeToString(sb.toString().getBytes("UTF-8"),android.util.Base64.NO_WRAP);
+                return java.net.URLEncoder.encode(enc,"UTF-8");
+            }
+        }catch(Throwable t){ XposedBridge.log(TAG+" sanitizeInitParam2 skip: "+t.getMessage()); }
+        return s;
     }
 
     /** 把 Aegis initializeEngine 的 UA 里真实机型/BuildID/Android版本替换为 profile 值 */

@@ -184,6 +184,9 @@ public class HookEntry implements IXposedHookLoadPackage {
         // 16. JNI 边界 Hook（Aegis/Caesar Native 与 Java 的桥梁，打印参数以便核对设备指纹一致性）
         hookJniBoundary(cl);
 
+        // 17. 模拟器检测绕过（基于 DEX 精确类名 EmulatorCheckUtil）
+        hookEmulatorCheck(cl);
+
         // Runtime.exec / File / Debug / PackageManager ... (同前，安全 hook)
         hookRuntimeExec(cl);
         XC_MethodHook fileHook = new XC_MethodHook() {
@@ -519,6 +522,68 @@ public class HookEntry implements IXposedHookLoadPackage {
             }
         }
         return s;
+    }
+
+    /**
+     * 模拟器检测绕过。
+     * 证据（classes16.dex）：
+     *  Lcom/netease/lava/nertc/base/device/EmulatorCheckUtil.checkIsRunningInEmulator(ZL) -> boolean
+     *  Lcom/netease/lava/nertc/base/device/EmulatorCheckUtil.checkSysProperty() -> boolean
+     *  Lcom/netease/lava/nertc/base/device/EmulatorCheckUtil.hasLightSensor(ZL) -> boolean
+     * 字符串：check emulator find qemu / ro.kernel.qemu / goldfish / genymotion
+     */
+    private void hookEmulatorCheck(ClassLoader cl) {
+        String cls = "com.netease.lava.nertc.base.device.EmulatorCheckUtil";
+        try {
+            final Class<?> c = cl.loadClass(cls);
+
+            // 1) 主入口：checkIsRunningInEmulator(Context) -> false
+            XposedHelpers.findAndHookMethod(c, "checkIsRunningInEmulator", android.content.Context.class,
+                    new XC_MethodHook() {
+                        @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                            param.setResult(false);
+                        }
+                    });
+            XposedBridge.log(TAG + " OK: EmulatorCheckUtil.checkIsRunningInEmulator -> false");
+
+            // 2) 系统属性检查：false
+            XposedHelpers.findAndHookMethod(c, "checkSysProperty", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                    param.setResult(false);
+                }
+            });
+            XposedBridge.log(TAG + " OK: EmulatorCheckUtil.checkSysProperty -> false");
+
+            // 3) 光线传感器检查：true（真机应有光感）
+            XposedHelpers.findAndHookMethod(c, "hasLightSensor", android.content.Context.class,
+                    new XC_MethodHook() {
+                        @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                            param.setResult(true);
+                        }
+                    });
+            XposedBridge.log(TAG + " OK: EmulatorCheckUtil.hasLightSensor -> true");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " SKIP: EmulatorCheckUtil hook - " + t.getMessage());
+        }
+
+        // 4) 系统属性层：把模拟器特征属性伪装成真机
+        try {
+            XposedHelpers.findAndHookMethod("android.os.SystemProperties", cl, "get", String.class,
+                    new XC_MethodHook() {
+                        @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                            String key = (String) param.args[0];
+                            if (key == null) return;
+                            if ("ro.kernel.qemu".equals(key)) param.setResult("0");
+                            else if ("ro.product.model".equals(key)) param.setResult(P.get("model"));
+                            else if ("ro.product.brand".equals(key)) param.setResult(P.get("brand"));
+                            else if ("ro.hardware".equals(key)) param.setResult(P.get("hardware"));
+                            else if ("ro.board.platform".equals(key)) param.setResult(P.get("cpuModel"));
+                        }
+                    });
+            XposedBridge.log(TAG + " OK: SystemProperties emulator props patched");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " SKIP: SystemProperties emulator props - " + t.getMessage());
+        }
     }
 
     private void hookRuntimeExec(ClassLoader cl) {

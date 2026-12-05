@@ -51,6 +51,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         P.put("buildId", "SP1A.210812.015"); P.put("bootloader", "unknown");
         P.put("baseband", "M8996-APQ8064"); P.put("iccid", "89860000000000000000");
         P.put("cpuType", "qcom"); P.put("cpuModel", "sm8750");
+        P.put("romName", "OxygenOS 15"); P.put("romManufacturer", "oneplus");
         P.put("displayDensity", "480"); P.put("screenWidth", "1080"); P.put("screenHeight", "1920");
         P.put("cellMcc", "460"); P.put("cellMnc", "00"); P.put("cellLac", "1000"); P.put("cellCid", "10000");
     }
@@ -501,10 +502,13 @@ public class HookEntry implements IXposedHookLoadPackage {
             s = replaceNumberAfterLiteral(s, "\"simState\":", P.get("simState"));
         }
         if (P.get("cpuModel") != null) s = replaceJsonArrayFirstString(s, "android_cpuProperties", P.get("cpuModel"));
-        String brand = P.get("brand");
-        if (brand != null) {
-            s = s.replace("%22name%22%3A%22SamSung%22%2C%22ma%22%3A%22samsung%22", "%22name%22%3A%22" + brand + "%22%2C%22ma%22%3A%22" + brand.toLowerCase() + "%22");
-            s = s.replace("\"name\":\"SamSung\",\"ma\":\"samsung\"", "\"name\":\"" + brand + "\",\"ma\":\"" + brand.toLowerCase() + "\"");
+        String romName = P.get("romName");
+        String romManufacturer = P.get("romManufacturer");
+        if (romName == null) romName = P.get("brand");
+        if (romManufacturer == null) romManufacturer = P.get("brand") == null ? null : P.get("brand").toLowerCase();
+        if (romName != null && romManufacturer != null) {
+            s = s.replace("%22name%22%3A%22SamSung%22%2C%22ma%22%3A%22samsung%22", "%22name%22%3A%22" + romName + "%22%2C%22ma%22%3A%22" + romManufacturer + "%22");
+            s = s.replace("\"name\":\"SamSung\",\"ma\":\"samsung\"", "\"name\":\"" + romName + "\",\"ma\":\"" + romManufacturer + "\"");
         }
         return s;
     }

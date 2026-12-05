@@ -244,6 +244,10 @@ public class HookEntry implements IXposedHookLoadPackage {
                                     String s=sanitize((String)a[0]); a[0]=s;
                                     XposedBridge.log(TAG+" JNI-SANITIZED AegisNative.encrypt");
                                 }
+                                if(cn.equals("com.aegis.sdk.AegisNative")&&m.getName().equals("initializeEngine")){
+                                    for(int j=0;j<a.length;j++){ if(a[j] instanceof String) a[j]=sanitizeUserAgent((String)a[j]); }
+                                    XposedBridge.log(TAG+" JNI-SANITIZED AegisNative.initializeEngine UA");
+                                }
                                 StringBuilder sb=new StringBuilder();
                                 for(int i=0;i<a.length;i++){
                                     Object v=a[i];
@@ -258,6 +262,23 @@ public class HookEntry implements IXposedHookLoadPackage {
                 }
             }catch(Throwable t){}
         }
+    }
+
+    /** 把 Aegis initializeEngine 的 UA 里真实机型/BuildID/Android版本替换为 profile 值 */
+    private String sanitizeUserAgent(String s) {
+        if(s==null)return s;
+        String model=P.get("model"), buildId=P.get("buildId"), release=P.get("release");
+        if(model==null||buildId==null||!s.contains("Build/"))return s;
+        try {
+            java.util.regex.Pattern p=java.util.regex.Pattern.compile("\\(Linux; U; Android [^;]+; [^;]+ Build/[^)]+\\)");
+            java.util.regex.Matcher m=p.matcher(s);
+            if(m.find()){
+                String rel=release!=null?release:"12";
+                String repl="(Linux; U; Android "+rel+"; "+model+" Build/"+buildId+")";
+                s=s.substring(0,m.start())+repl+s.substring(m.end());
+            }
+        }catch(Throwable ignore){}
+        return s;
     }
 
     private String sanitize(String s) {

@@ -472,14 +472,34 @@ public class HookEntry implements IXposedHookLoadPackage {
         String imei = P.get("imei");
         String androidId = P.get("androidId");
         String deviceId = P.get("deviceId");
-        // oaid=（空） -> profile oaid
+        String width = P.get("screenWidth");
+        String height = P.get("screenHeight");
+        String density = P.get("displayDensity");
+
+        // 1) 普通 query 参数：oaid= / imei= / androidId= / deviceid=
         s = s.replaceAll("oaid=[^&\"]*", "oaid=" + oaid);
-        // imei=null
         s = s.replaceAll("imei=[^&\"]*", "imei=" + imei);
-        // androidId=xxx
         s = s.replaceAll("androidId=[^&\"]*", "androidId=" + androidId);
-        // deviceid=（url编码值） -> profile deviceId（仅当出现 deviceid=）
         s = s.replaceAll("deviceid=[^&\"]*", "deviceid=" + deviceId);
+
+        // 2) URL 编码 JSON 中的空 oaid：%22oaid%22%3A%22%22
+        s = s.replace("%22oaid%22%3A%22%22", "%22oaid%22%3A%22" + oaid + "%22");
+        // 兼容未编码 JSON
+        s = s.replace("\"oaid\":\"\"", "\"oaid\":\"" + oaid + "\"");
+
+        // 3) 分辨率：URL 编码 JSON 中 width/height/density
+        if (width != null) {
+            s = s.replaceAll("%22width%22%3A\d+", "%22width%22%3A" + width);
+            s = s.replaceAll("\"width\":\d+", "\"width\":" + width);
+        }
+        if (height != null) {
+            s = s.replaceAll("%22height%22%3A\d+", "%22height%22%3A" + height);
+            s = s.replaceAll("\"height\":\d+", "\"height\":" + height);
+        }
+        if (density != null) {
+            s = s.replaceAll("%22density%22%3A\d+", "%22density%22%3A" + density);
+            s = s.replaceAll("\"density\":\d+", "\"density\":" + density);
+        }
         return s;
     }
 

@@ -170,6 +170,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookJni(cl);
         hookEmulatorCheck(cl);
         hookExtraEmulatorChecks(cl);
+        hookOnePass(cl);
         hookRuntime(cl);
 
         XC_MethodHook fileHook=new XC_MethodHook(){
@@ -407,6 +408,68 @@ public class HookEntry implements IXposedHookLoadPackage {
                 });
             XposedBridge.log(TAG+" OK: SystemProperties.get(key,default) emulator props");
         }catch(Throwable t){ XposedBridge.log(TAG+" SKIP: SystemProperties.get(key,default) - "+t.getMessage()); }
+    }
+
+    /** 一键登录取号（URS OnePass SDK）：模拟器无运营商网关，改为返回 profile.phoneNumber */
+    private void hookOnePass(ClassLoader cl) {
+        String phone = P.get("phoneNumber");
+        if (phone == null) phone = "13800138000";
+
+        // 1) OnePassLoginTicket.getMobile() 直接改返回值
+        try {
+            Class<?> c = cl.loadClass("com.netease.loginapi.expose.OnePassLoginTicket");
+            XposedHelpers.findAndHookMethod(c, "getMobile", new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable { p.setResult(phone); }
+            });
+            XposedBridge.log(TAG + " OK: OnePassLoginTicket.getMobile -> " + phone);
+        } catch(Throwable t) { XposedBridge.log(TAG + " SKIP: OnePassLoginTicket.getMobile - " + t.getMessage()); }
+
+        // 2) tryGetPhoneNumber / getOnePassLoginTicket：调用原方法后，把结果对象里的 mobile/ticket 字段改掉
+        String[] classes = {
+            "com.netease.urs.android.sfl.OnePassSdkImpl",
+            "com.netease.urs.android.sfl.OnePassSdk",
+            "com.netease.urs.android.sfl.UninitializedOnePassSdk"
+        };
+        for(String cn : classes) {
+            try {
+                Class<?> c = cl.loadClass(cn);
+                XposedBridge.hookAllMethods(c, "tryGetPhoneNumber", new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        patchOnePassResult(p.getResult(), phone);
+                    }
+                });
+                XposedBridge.hookAllMethods(c, "getOnePassLoginTicket", new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        patchOnePassResult(p.getResult(), phone);
+                    }
+                });
+                XposedBridge.log(TAG + " OK: OnePass hooks " + cn);
+            } catch(Throwable t) { XposedBridge.log(TAG + " SKIP: OnePass " + cn + " - " + t.getMessage()); }
+        }
+
+        // 3) URSPhoneNumber / onSuccess 回调对象字段
+        try {
+            Class<?> c = cl.loadClass("com.netease.urs.android.sfl.URSPhoneNumber");
+            XposedBridge.hookAllMethods(c, "isValid", new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable { p.setResult(true); }
+            });
+            XposedBridge.log(TAG + " OK: URSPhoneNumber.isValid -> true");
+        } catch(Throwable ignore) {}
+    }
+
+    private void patchOnePassResult(Object result, String phone) {
+        if(result == null) return;
+        try {
+            java.lang.reflect.Field[] fs = result.getClass().getDeclaredFields();
+            for(java.lang.reflect.Field f : fs) {
+                String n = f.getName().toLowerCase();
+                if((n.contains("mobile") || n.contains("phone")) && f.getType() == String.class) {
+                    f.setAccessible(true);
+                    String v = (String) f.get(result);
+                    if(v == null || v.isEmpty()) f.set(result, phone);
+                }
+            }
+        } catch(Throwable ignore) {}
     }
 
     private void hookRuntime(ClassLoader cl){

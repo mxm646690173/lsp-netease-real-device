@@ -489,16 +489,34 @@ public class HookEntry implements IXposedHookLoadPackage {
 
         // 3) 分辨率：URL 编码 JSON 中 width/height/density
         if (width != null) {
-            s = s.replaceAll("%22width%22%3A\d+", "%22width%22%3A" + width);
-            s = s.replaceAll("\"width\":\d+", "\"width\":" + width);
+            s = replaceNumberAfterLiteral(s, "%22width%22%3A", width);
+            s = replaceNumberAfterLiteral(s, "\"width\":", width);
         }
         if (height != null) {
-            s = s.replaceAll("%22height%22%3A\d+", "%22height%22%3A" + height);
-            s = s.replaceAll("\"height\":\d+", "\"height\":" + height);
+            s = replaceNumberAfterLiteral(s, "%22height%22%3A", height);
+            s = replaceNumberAfterLiteral(s, "\"height\":", height);
         }
         if (density != null) {
-            s = s.replaceAll("%22density%22%3A\d+", "%22density%22%3A" + density);
-            s = s.replaceAll("\"density\":\d+", "\"density\":" + density);
+            s = replaceNumberAfterLiteral(s, "%22density%22%3A", density);
+            s = replaceNumberAfterLiteral(s, "\"density\":", density);
+        }
+        return s;
+    }
+
+    /** 不用正则：找到字面量前缀后，替换其后的连续数字 */
+    private String replaceNumberAfterLiteral(String s, String prefix, String value) {
+        if (s == null || prefix == null || value == null) return s;
+        int idx = 0;
+        while ((idx = s.indexOf(prefix, idx)) >= 0) {
+            int start = idx + prefix.length();
+            int end = start;
+            while (end < s.length() && Character.isDigit(s.charAt(end))) end++;
+            if (end > start) {
+                s = s.substring(0, start) + value + s.substring(end);
+                idx = start + value.length();
+            } else {
+                idx = start;
+            }
         }
         return s;
     }

@@ -268,7 +268,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         for(String k:keys){String v=P.get(alias(k));if(v!=null)s=replaceQuery(s,k,v);}
         String[] js={"oaid","imei","androidId","deviceId","deviceid","imsi","simSerial","iccid","phoneNumber",
             "macWifi","macBt","serial","model","brand","device","product","board","hardware","cpuType","cpuModel",
-            "QCOMVersion","android_cpuProperties","bootloader","fingerprint","buildId","baseband","release","sdkInt",
+            "QCOMVersion","bootloader","fingerprint","buildId","baseband","release","sdkInt",
             "operator","operatorName","countryIso","language","timezone","terminal","carrier","phoneModel","phoneBrand",
             "cpuAbi","cpuAbiList","abi","abiList","primaryCpuAbi","cpu_abi"};
         for(String k:js){String v=P.get(alias(k));if(v!=null)s=replaceJson(s,k,v);}

@@ -88,6 +88,9 @@ public class HookEntry implements IXposedHookLoadPackage {
         safeSetStatic(Build.class,"TAGS","release-keys");
         safeSetStatic(Build.class,"USER","android-build");
         safeSetStatic(Build.class,"HOST","android-build");
+        safeSetStatic(Build.class,"MANUFACTURER",P.get("brand"));
+        safeSetStatic(Build.class,"CPU_ABI","arm64-v8a");
+        safeSetStatic(Build.class,"CPU_ABI2","armeabi-v7a");
 
         safeHookHook("android.provider.Settings$Secure","getString",null,new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
@@ -130,6 +133,17 @@ public class HookEntry implements IXposedHookLoadPackage {
                 else if("ro.boot.qemu".equals(k))p.setResult("0");
                 else if("ro.kernel.qemu".equals(k))p.setResult("0");
                 else if("ro.board.platform".equals(k))p.setResult(P.get("cpuModel"));
+                else if("ro.product.cpu.abi".equals(k))p.setResult("arm64-v8a");
+                else if("ro.product.cpu.abilist".equals(k))p.setResult("arm64-v8a,armeabi-v7a,armeabi");
+                else if("ro.product.cpu.abi64".equals(k))p.setResult("arm64-v8a");
+                else if("ro.product.cpu.abilist64".equals(k))p.setResult("arm64-v8a");
+                else if("ro.product.cpu.abilist32".equals(k))p.setResult("armeabi-v7a,armeabi");
+                else if(k.startsWith("ro.odm.product.cpu.abi")||k.startsWith("ro.system.product.cpu.abi")||k.startsWith("ro.vendor.product.cpu.abi"))p.setResult("arm64-v8a,armeabi-v7a,armeabi");
+                else if("ro.product.name".equals(k))p.setResult(P.get("device"));
+                else if("ro.product.manufacturer".equals(k)||"ro.product.vendor.manufacturer".equals(k))p.setResult(P.get("brand"));
+                else if("ro.boot.hardware".equals(k))p.setResult(P.get("hardware"));
+                else if("ro.boot.platform_name".equals(k))p.setResult(P.get("cpuModel"));
+                else if(k.startsWith("ro.kernel.qemu"))p.setResult("0");
             }
         }, String.class);
 
@@ -385,6 +399,10 @@ public class HookEntry implements IXposedHookLoadPackage {
                         if(k.startsWith("ro.kernel.qemu")||k.equals("ro.boot.qemu")) p.setResult("0");
                         else if(k.equals("ro.build.characteristics")) p.setResult("phone");
                         else if(k.equals("ro.board.platform")) p.setResult(P.get("cpuModel"));
+                        else if(k.equals("ro.product.cpu.abi")) p.setResult("arm64-v8a");
+                        else if(k.equals("ro.product.cpu.abilist")) p.setResult("arm64-v8a,armeabi-v7a,armeabi");
+                        else if(k.equals("ro.product.name")) p.setResult(P.get("device"));
+                        else if(k.equals("ro.product.manufacturer")) p.setResult(P.get("brand"));
                     }
                 });
             XposedBridge.log(TAG+" OK: SystemProperties.get(key,default) emulator props");

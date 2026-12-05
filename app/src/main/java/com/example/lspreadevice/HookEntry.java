@@ -155,6 +155,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookOaid(cl);
         hookJni(cl);
         hookEmulatorCheck(cl);
+        hookExtraEmulatorChecks(cl);
         hookRuntime(cl);
 
         XC_MethodHook fileHook=new XC_MethodHook(){
@@ -324,6 +325,70 @@ public class HookEntry implements IXposedHookLoadPackage {
                 new XC_MethodHook(){@Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {p.setResult(true);}});
             XposedBridge.log(TAG+" OK: EmulatorCheckUtil hooks");
         }catch(Throwable t){XposedBridge.log(TAG+" SKIP: EmulatorCheckUtil - "+t.getMessage());}
+    }
+
+    /** 额外模拟器检测：WebRtcAudioUtils / Sentry DeviceInfo / lava base emulator helpers */
+    private void hookExtraEmulatorChecks(ClassLoader cl){
+        try {
+            XposedHelpers.findAndHookMethod("com.netease.lava.webrtc.voiceengine.WebRtcAudioUtils", cl,
+                "runningOnEmulator", new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable { p.setResult(false); }
+                });
+            XposedBridge.log(TAG+" OK: WebRtcAudioUtils.runningOnEmulator -> false");
+        } catch(Throwable t){ XposedBridge.log(TAG+" SKIP: WebRtcAudioUtils.runningOnEmulator - "+t.getMessage()); }
+
+        try {
+            XposedHelpers.findAndHookMethod("com.netease.epay.lib.sentry.IDeviceInfoPopulate$AndroidDevicePopulate", cl,
+                "isEmulator", new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable { p.setResult("false"); }
+                });
+            XposedBridge.log(TAG+" OK: IDeviceInfoPopulate.isEmulator -> false");
+        } catch(Throwable t){ XposedBridge.log(TAG+" SKIP: IDeviceInfoPopulate.isEmulator - "+t.getMessage()); }
+
+        String[] clazzNames = {
+            "com.netease.lava.base.emulator.EmulatorProperty",
+            "com.netease.lava.base.emulator.ShellAdbUtils"
+        };
+        String[] methodNames = {"isEmulator","isRunningOnStockEmulator","isRunningOnGenymotion","runningOnEmulator","getSystemProperty"};
+        for(String cn: clazzNames){
+            try{
+                final Class<?> cls=cl.loadClass(cn);
+                for(final String mn: methodNames){
+                    java.lang.reflect.Method[] ms=cls.getDeclaredMethods();
+                    for(java.lang.reflect.Method m:ms){
+                        if(!m.getName().equals(mn)) continue;
+                        try{
+                            XposedBridge.hookMethod(m,new XC_MethodHook(){
+                                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                                    Object r=p.getResult();
+                                    if(r instanceof Boolean) p.setResult(false);
+                                    else if(r instanceof String){
+                                        String v=(String)r;
+                                        if(v.toLowerCase().contains("qemu")||v.toLowerCase().contains("goldfish")||v.toLowerCase().contains("genymotion")) p.setResult("0");
+                                    }
+                                }
+                            });
+                            XposedBridge.log(TAG+" OK: extra emulator hook "+cn+"."+mn);
+                        }catch(Throwable ignore){}
+                    }
+                }
+            }catch(Throwable ignore){}
+        }
+
+        // Android 系统层其它常见模拟器属性
+        try{
+            XposedHelpers.findAndHookMethod("android.os.SystemProperties",cl,"get",String.class,String.class,
+                new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        String k=(String)p.args[0];
+                        if(k==null)return;
+                        if(k.startsWith("ro.kernel.qemu")||k.equals("ro.boot.qemu")) p.setResult("0");
+                        else if(k.equals("ro.build.characteristics")) p.setResult("phone");
+                        else if(k.equals("ro.board.platform")) p.setResult(P.get("cpuModel"));
+                    }
+                });
+            XposedBridge.log(TAG+" OK: SystemProperties.get(key,default) emulator props");
+        }catch(Throwable t){ XposedBridge.log(TAG+" SKIP: SystemProperties.get(key,default) - "+t.getMessage()); }
     }
 
     private void hookRuntime(ClassLoader cl){

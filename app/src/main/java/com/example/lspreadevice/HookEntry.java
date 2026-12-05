@@ -468,6 +468,8 @@ public class HookEntry implements IXposedHookLoadPackage {
                 XposedBridge.log(TAG + " SKIP: JNI-class " + cn + " - " + t.getMessage());
             }
         }
+    }
+
     /** 通用 JNI 入参清理：把 AegisNative.encrypt 的 JSON/query 中设备字段替换为 profile 值。 */
     private String sanitizeEncryptJson(String s) {
         if (s == null) return s;
@@ -599,6 +601,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         return s;
     }
 
+    /**
      * 模拟器检测绕过。
      * 证据（classes16.dex）：
      *  Lcom/netease/lava/nertc/base/device/EmulatorCheckUtil.checkIsRunningInEmulator(ZL) -> boolean

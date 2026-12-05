@@ -269,14 +269,18 @@ public class HookEntry implements IXposedHookLoadPackage {
     private String sanitizeInitParam2(String s) {
         if(s==null)return s;
         String mac=P.get("macWifi");
-        if(mac==null)return s;
+        String pImei=P.get("imei"), pAid=P.get("androidId");
+        if(mac==null&&pImei==null&&pAid==null)return s;
         try {
             String urlDec=java.net.URLDecoder.decode(s,"UTF-8");
             byte[] raw=android.util.Base64.decode(urlDec,android.util.Base64.DEFAULT);
             String text=new String(raw,"UTF-8");
             String[] parts=text.split("\t",-1);
             if(parts.length>=2 && parts[1].matches("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")){
+                // [0]=imei [1]=MAC [2]=androidId [3]=other
+                if(pImei!=null&&pImei.length()>0)parts[0]=pImei;
                 parts[1]=mac;
+                if(pAid!=null&&pAid.length()>0&&parts.length>2)parts[2]=pAid;
                 StringBuilder sb=new StringBuilder();
                 for(int i=0;i<parts.length;i++){ if(i>0)sb.append('\t'); sb.append(parts[i]); }
                 String enc=android.util.Base64.encodeToString(sb.toString().getBytes("UTF-8"),android.util.Base64.NO_WRAP);

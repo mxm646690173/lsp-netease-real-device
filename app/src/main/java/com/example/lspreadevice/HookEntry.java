@@ -427,7 +427,9 @@ public class HookEntry implements IXposedHookLoadPackage {
         // 用 replacement 替掉这个 native 方法，返回 0（初始化成功路径），消除崩溃链。
         try {
             Class<?> ec = cl.loadClass("com.bun.miitmdid.e");
-            XposedHelpers.findAndHookMethod(ec, "b", XC_MethodReplacement.returnConstant(0));
+            XposedHelpers.findAndHookMethod(ec, "b", new XC_MethodHook(){
+                @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable { p.setResult(0); }
+            });
             XposedBridge.log(TAG + " OK: stub com.bun.miitmdid.e.b()");
         } catch (Throwable t) { XposedBridge.log(TAG + " SKIP e.b stub: " + t.getMessage()); }
         String[] classes={"com.bun.miitmdid.g0","com.bun.miitmdid.m","com.bun.miitmdid.o","com.bun.miitmdid.z",

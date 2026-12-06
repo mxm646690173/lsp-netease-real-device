@@ -172,6 +172,7 @@ public class HookEntry implements IXposedHookLoadPackage {
 
         hookOaid(cl);
         hookJni(cl);
+        hookMobSecToken(cl);
         hookUrlOaid();
         hookResponseCapture(cl);
         hookNetResponseBody(cl);
@@ -259,6 +260,31 @@ public class HookEntry implements IXposedHookLoadPackage {
                 });
             XposedBridge.log(TAG + " OK: hide su paths hook");
         } catch (Throwable t) { XposedBridge.log(TAG + " SKIP hide su paths: " + t.getMessage()); }
+    }
+
+    /** 抓取易盾 WatchMan/NEDevice/NTESCSDevice 的 getToken 返回值，定位 checkToken 来源 */
+    private void hookMobSecToken(ClassLoader cl) {
+        String[][] tgts = {
+            {"com.netease.mobsec.WatchMan","getToken"},
+            {"com.netease.mobsec.xs.NEDevice","getToken"},
+            {"com.netease.mobsec.xs.NTESCSDevice","getToken"},
+        };
+        for (String[] t : tgts) {
+            try {
+                Class<?> c = cl.loadClass(t[0]);
+                XposedBridge.hookAllMethods(c, t[1], new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        try {
+                            Object r = p.getResult();
+                            String s = String.valueOf(r);
+                            if (s.length() > 300) s = s.substring(0,300);
+                            XposedBridge.log(TAG + " MOBSEC_TOKEN " + t[0] + "." + t[1] + " => " + s);
+                        } catch (Throwable ignore) {}
+                    }
+                });
+                XposedBridge.log(TAG + " OK: mobsec token hook " + t[0]);
+            } catch (Throwable e) { XposedBridge.log(TAG + " SKIP mobsec " + t[0] + ": " + e.getMessage()); }
+        }
     }
 
     /** 抓取网络响应体：hook OkHttp ResponseBody.string() 与网易云响应记录构造，定位登录拦截的服务端返回 */

@@ -22,9 +22,8 @@ public class HookEntry implements IXposedHookLoadPackage {
     private static final String TAG = "[LSP-RealDevice]";
     private static final String TARGET_PACKAGE = "com.netease.cloudmusic";
     private static final String PROFILE_PATH = "/data/local/tmp/lsp_device_profile.json";
-    private static final String ANTI_EMU_FLAG = "/data/local/tmp/lsp_anti_emulator.enabled";
-    // 反模拟器识别开关标志文件：存在=开启(默认)，由GUI推送；删除=关闭恢复默认
-    private static final String ANTI_EMU_FLAG = "/data/local/tmp/lsp_anti_emulator.enabled";
+    // 反模拟器识别开关：disabled标记不存在=开启(默认)，存在=关闭恢复默认
+    private static final String ANTI_EMU_DISABLED_FLAG = "/data/local/tmp/lsp_anti_emulator.disabled";
 
     private static final String[] SU_PATHS = {
             "/sbin/su", "/system/bin/su", "/system/xbin/su", "/system/bin/failsafe/su",
@@ -401,9 +400,9 @@ public class HookEntry implements IXposedHookLoadPackage {
         return s;
     }
 
-    /** 反模拟器识别开关：标志文件存在=开启(默认)，不存在=关闭 */
+    /** 反模拟器识别开关：disabled标记不存在=开启(默认)，存在=关闭 */
     private boolean isAntiEmuEnabled() {
-        return new File(ANTI_EMU_FLAG).exists();
+        return !new File(ANTI_EMU_DISABLED_FLAG).exists();
     }
 
     private void hookEmulatorCheck(ClassLoader cl){

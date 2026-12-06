@@ -24,8 +24,6 @@ public class HookEntry implements IXposedHookLoadPackage {
     private static final String PROFILE_PATH = "/data/local/tmp/lsp_device_profile.json";
     // 反模拟器识别开关：disabled标记不存在=开启(默认)，存在=关闭恢复默认
     private static final String ANTI_EMU_DISABLED_FLAG = "/data/local/tmp/lsp_anti_emulator.disabled";
-    // GUI 推送时生成的系统属性恢复脚本，App 启动时自动执行（resetprop 不持久）
-    private static final String RESTORE_PROPS_SCRIPT = "/data/local/tmp/lsp_restore_props.sh";
 
     private static final String[] SU_PATHS = {
             "/sbin/su", "/system/bin/su", "/system/xbin/su", "/system/bin/failsafe/su",
@@ -58,7 +56,6 @@ public class HookEntry implements IXposedHookLoadPackage {
         loadProfile();
         fixOaidCache();
         fixOaidEverywhere();
-        restoreSystemProps();
         XposedBridge.log(TAG + " 使用参数: " + P.get("brand") + " " + P.get("model") + " IMEI=" + P.get("imei"));
         final ClassLoader cl = lpparam.classLoader;
 
@@ -303,23 +300,6 @@ public class HookEntry implements IXposedHookLoadPackage {
                     } catch (Throwable ignore) {}
                 }
             }
-        }
-    }
-
-    /** App 启动时恢复系统属性：执行 GUI 推送时生成的 resetprop 脚本 */
-    private void restoreSystemProps() {
-        File script = new File(RESTORE_PROPS_SCRIPT);
-        if (!script.exists()) {
-            XposedBridge.log(TAG + " 属性恢复脚本不存在，跳过（未推送过系统属性）");
-            return;
-        }
-        try {
-            // su -c 后必须是单个完整命令字符串；用 /system/bin/sh -c 包一层确保正确解析
-            Process p = Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", "su -c \"sh " + RESTORE_PROPS_SCRIPT + "\""});
-            int rc = p.waitFor();
-            XposedBridge.log(TAG + " 系统属性已恢复 rc=" + rc);
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + " 属性恢复失败: " + t.getMessage());
         }
     }
 

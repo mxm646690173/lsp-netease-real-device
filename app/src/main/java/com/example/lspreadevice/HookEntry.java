@@ -201,30 +201,38 @@ public class HookEntry implements IXposedHookLoadPackage {
 
     /** 抓取登录/注册接口的服务端响应体，用于定位风险码来源 */
     private void hookResponseCapture() {
-        try {
-            XposedBridge.hookAllMethods(Class.forName("java.net.URLConnection"), "getInputStream",
-                new XC_MethodHook() {
-                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+        // 网易云登录响应/错误经过 BI Log：抓 onLog/onError 的字符串
+        String[] logClasses = {
+            "com.netease.cloudmusic.log.bilog.LoggerListenerWrapper",
+            "com.netease.cloudmusic.log.bilog.b",
+        };
+        for (String cn : logClasses) {
+            try {
+                Class<?> c = Class.forName(cn);
+                XposedBridge.hookAllMethods(c, "onLog", new XC_MethodHook() {
+                    @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
                         try {
-                            Object conn = p.thisObject;
-                            String url = String.valueOf(XposedHelpers.callMethod(conn, "getURL"));
-                            if (url == null || !(url.contains("login/cellphone") || url.contains("register/cellphone") || url.contains("login") || url.contains("device-info"))) return;
-                            java.io.InputStream in = (java.io.InputStream) p.getResult();
-                            if (in == null) return;
-                            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-                            byte[] buf = new byte[4096]; int n;
-                            while ((n = in.read(buf)) > 0 && bos.size() < 100000) bos.write(buf, 0, n);
-                            byte[] bytes = bos.toByteArray();
-                            String body = new String(bytes, StandardCharsets.UTF_8);
-                            XposedBridge.log(TAG + " RESPONSE URL=" + url);
-                            XposedBridge.log(TAG + " RESPONSE BODY=" + (body.length() > 2000 ? body.substring(0, 2000) : body));
-                            // 回放已读取的字节，避免消耗流导致 App 拿到空响应
-                            p.setResult(new java.io.ByteArrayInputStream(bytes));
+                            if (p.args != null && p.args.length > 0 && p.args[0] instanceof String) {
+                                String s = (String) p.args[0];
+                                if (s.length() > 1500) s = s.substring(0, 1500);
+                                XposedBridge.log(TAG + " BILOG=" + s);
+                            }
                         } catch (Throwable ignore) {}
                     }
                 });
-            XposedBridge.log(TAG + " OK: response capture hook");
-        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP response capture: " + t.getMessage()); }
+                XposedBridge.hookAllMethods(c, "onError", new XC_MethodHook() {
+                    @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+                        try {
+                            StringBuilder sb = new StringBuilder("BILOG_ERROR ");
+                            if (p.args != null) for (Object o : p.args) if (o != null) sb.append(String.valueOf(o)).append(" | ");
+                            String s = sb.toString(); if (s.length() > 1500) s = s.substring(0, 1500);
+                            XposedBridge.log(TAG + " " + s);
+                        } catch (Throwable ignore) {}
+                    }
+                });
+                XposedBridge.log(TAG + " OK: response capture hook " + cn);
+            } catch (Throwable t) { XposedBridge.log(TAG + " SKIP response capture " + cn + ": " + t.getMessage()); }
+        }
     }
 
     /** 全局 URL OAID 替换：hook URL 构造，把任意 oaid 参数替换为 profile 值 */

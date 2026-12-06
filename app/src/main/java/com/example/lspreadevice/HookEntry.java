@@ -422,6 +422,14 @@ public class HookEntry implements IXposedHookLoadPackage {
     }
 
     private void hookOaid(ClassLoader cl) {
+        // MSA OAID SDK 的 native 方法 com.bun.miitmdid.e.b() 在 houdini x86_64 下
+        // 动态注册失败，MdidSdkHelper.<clinit> 抛 UnsatisfiedLinkError 触发风控拦截。
+        // 用 replacement 替掉这个 native 方法，返回 0（初始化成功路径），消除崩溃链。
+        try {
+            Class<?> ec = cl.loadClass("com.bun.miitmdid.e");
+            XposedHelpers.findAndHookMethod(ec, "b", XC_MethodReplacement.returnConstant(0));
+            XposedBridge.log(TAG + " OK: stub com.bun.miitmdid.e.b()");
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP e.b stub: " + t.getMessage()); }
         String[] classes={"com.bun.miitmdid.g0","com.bun.miitmdid.m","com.bun.miitmdid.o","com.bun.miitmdid.z",
             "com.bun.miitmdid.pojo.IdSupplierImpl","com.bun.miitmdid.interfaces.IdSupplier"};
         for(String cn:classes){

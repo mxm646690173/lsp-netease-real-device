@@ -439,7 +439,7 @@ public class HookEntry implements IXposedHookLoadPackage {
                 // hook 所有同名重载，返回 0 / false / null 按返回类型
                 XposedBridge.hookAllMethods(sc, st[1], new XC_MethodHook(){
                     @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
-                        Class<?> rt = p.method.getReturnType();
+                        Class<?> rt = ((java.lang.reflect.Method) p.method).getReturnType();
                         if (rt == int.class || rt == long.class || rt == short.class || rt == byte.class) p.setResult(0);
                         else if (rt == boolean.class) p.setResult(false);
                         else if (rt == void.class) p.setResult(null);

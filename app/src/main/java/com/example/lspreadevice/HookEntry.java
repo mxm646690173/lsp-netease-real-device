@@ -173,7 +173,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookOaid(cl);
         hookJni(cl);
         hookUrlOaid();
-        hookResponseCapture();
+        hookResponseCapture(cl);
         boolean antiEmu = isAntiEmuEnabled();
         XposedBridge.log(TAG + " 反模拟器识别=" + (antiEmu ? "开启" : "关闭"));
         if (antiEmu) {
@@ -200,7 +200,7 @@ public class HookEntry implements IXposedHookLoadPackage {
     }
 
     /** 抓取登录/注册接口的服务端响应体，用于定位风险码来源 */
-    private void hookResponseCapture() {
+    private void hookResponseCapture(ClassLoader cl) {
         // 网易云登录响应/错误经过 BI Log：抓 onLog/onError 的字符串
         String[] logClasses = {
             "com.netease.cloudmusic.log.bilog.LoggerListenerWrapper",
@@ -208,7 +208,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         };
         for (String cn : logClasses) {
             try {
-                Class<?> c = Class.forName(cn);
+                Class<?> c = XposedHelpers.findClass(cn, cl);
                 XposedBridge.hookAllMethods(c, "onLog", new XC_MethodHook() {
                     @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
                         try {

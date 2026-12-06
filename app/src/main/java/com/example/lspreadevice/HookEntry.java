@@ -430,7 +430,7 @@ public class HookEntry implements IXposedHookLoadPackage {
                                 StringBuilder sb=new StringBuilder();
                                 for(int i=0;i<a.length;i++){
                                     Object v=a[i];
-                                    if(v instanceof String){String x=(String)v;if(x.length()>160)x=x.substring(0,160)+"...";sb.append("[").append(i).append("]Str=").append(x).append(" ");}
+                                    if(v instanceof String){String x=(String)v;if(x.length()>4000)x=x.substring(0,4000)+"...";sb.append("[").append(i).append("]Str=").append(x).append(" ");}
                                     else sb.append("[").append(i).append("]").append(v==null?"null":v.getClass().getSimpleName()).append(" ");
                                 }
                                 XposedBridge.log(TAG+" JNI-CALL "+cn+"."+m.getName()+"("+sb+")");

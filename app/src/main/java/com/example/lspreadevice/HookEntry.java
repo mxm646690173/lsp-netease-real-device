@@ -173,6 +173,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookOaid(cl);
         hookJni(cl);
         hookUrlOaid();
+        hookResponseCapture();
         boolean antiEmu = isAntiEmuEnabled();
         XposedBridge.log(TAG + " 反模拟器识别=" + (antiEmu ? "开启" : "关闭"));
         if (antiEmu) {
@@ -196,6 +197,31 @@ public class HookEntry implements IXposedHookLoadPackage {
             safeHook(Debug.class,"waitingForDebugger",false);
         }
         XposedBridge.log(TAG+" 所有硬件 Hook 已注入到 "+lpparam.packageName);
+    }
+
+    /** 抓取登录/注册接口的服务端响应体，用于定位风险码来源 */
+    private void hookResponseCapture() {
+        try {
+            XposedHelpers.findAndHookMethod("java.net.HttpURLConnection", "getInputStream",
+                new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        try {
+                            Object conn = p.thisObject;
+                            String url = String.valueOf(XposedHelpers.callMethod(conn, "getURL"));
+                            if (url == null || !(url.contains("login/cellphone") || url.contains("register/cellphone") || url.contains("login") || url.contains("device-info"))) return;
+                            java.io.InputStream in = (java.io.InputStream) p.getResult();
+                            if (in == null) return;
+                            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                            byte[] buf = new byte[4096]; int n;
+                            while ((n = in.read(buf)) > 0 && bos.size() < 100000) bos.write(buf, 0, n);
+                            String body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                            XposedBridge.log(TAG + " RESPONSE URL=" + url);
+                            XposedBridge.log(TAG + " RESPONSE BODY=" + (body.length() > 2000 ? body.substring(0, 2000) : body));
+                        } catch (Throwable ignore) {}
+                    }
+                });
+            XposedBridge.log(TAG + " OK: response capture hook");
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP response capture: " + t.getMessage()); }
     }
 
     /** 全局 URL OAID 替换：hook URL 构造，把任意 oaid 参数替换为 profile 值 */

@@ -217,12 +217,36 @@ public class HookEntry implements IXposedHookLoadPackage {
     private String replaceUrlOaid(String url) {
         String target = P.get("oaid");
         if (url == null || target == null || !url.contains("oaid")) return url;
-        String uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-        try {
-            url = url.replaceAll("(\"oaid\"\s*:\s*\")" + uuid + "(\")", "$1" + target + "$2");
-            url = url.replaceAll("(oaid%3D|oaid=)" + uuid, "$1" + target);
-        } catch (Throwable ignore) {}
+        // 纯字符串扫描：把 oaid= 或 oaid%3D 后面的 36 位 UUID 替换为 profile 值
+        String[] prefixes = {"oaid=", "oaid%3D", "oaid%3d"};
+        for (String pre : prefixes) {
+            int from = 0;
+            while (true) {
+                int i = url.indexOf(pre, from);
+                if (i < 0) break;
+                int st = i + pre.length();
+                int en = st;
+                while (en < url.length() && url.charAt(en) != '&' && url.charAt(en) != '"' && url.charAt(en) != '%' && url.charAt(en) != '}') en++;
+                String val = url.substring(st, en);
+                if (isUuidLike(val) && !val.equals(target)) {
+                    url = url.substring(0, st) + target + url.substring(en);
+                    from = st + target.length();
+                } else {
+                    from = en;
+                }
+            }
+        }
         return url;
+    }
+
+    private boolean isUuidLike(String s) {
+        if (s == null || s.length() != 36) return false;
+        for (int i = 0; i < 36; i++) {
+            char c = s.charAt(i);
+            if (i == 8 || i == 13 || i == 18 || i == 23) { if (c != '-') return false; }
+            else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+        }
+        return true;
     }
 
     /** 修正广告 SDK 缓存的 OAID：ad.xml key_oaid 是明文旧值，会导致登录接口泄漏 */

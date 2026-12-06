@@ -674,14 +674,16 @@ public class HookEntry implements IXposedHookLoadPackage {
         if(v==null)return s;
         // replace the ENTIRE URL-encoded JSON array with a single profile cpuModel element,
         // so stale native values (e.g. MSM8998) in later elements cannot leak.
-        String pre="%22"+k+"%22%3A%5B";
+        // actual format: %22android_cpuProperties%22%3A%22%5B%5C%22elem1%5C%22%2C...%5C%22elemN%5C%22%5D%22
+        String pre="%22"+k+"%22%3A%22%5B%5C%22";
+        String end="%5C%22%5D%22";
         int i=0;
         while((i=s.indexOf(pre,i))>=0){
             int st=i+pre.length();
-            int en=s.indexOf("%5D",st); // end of array ]
+            int en=s.indexOf(end,st);
             if(en<0) break;
-            s=s.substring(0,st)+"%22"+v+"%22"+s.substring(en);
-            i=st+v.length()+4;
+            s=s.substring(0,st)+v+end+s.substring(en+end.length());
+            i=st+v.length();
         }
         return s;
     }

@@ -56,6 +56,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         if (!lpparam.packageName.equals(TARGET_PACKAGE)) return;
         XposedBridge.log(TAG + " 匹配目标包: " + lpparam.packageName);
         loadProfile();
+        fixOaidCache();
         restoreSystemProps();
         XposedBridge.log(TAG + " 使用参数: " + P.get("brand") + " " + P.get("model") + " IMEI=" + P.get("imei"));
         final ClassLoader cl = lpparam.classLoader;
@@ -196,6 +197,28 @@ public class HookEntry implements IXposedHookLoadPackage {
             safeHook(Debug.class,"waitingForDebugger",false);
         }
         XposedBridge.log(TAG+" 所有硬件 Hook 已注入到 "+lpparam.packageName);
+    }
+
+    /** 修正广告 SDK 缓存的 OAID：ad.xml key_oaid 是明文旧值，会导致登录接口泄漏 */
+    private void fixOaidCache() {
+        String target = P.get("oaid");
+        if (target == null || target.isEmpty()) return;
+        String[] paths = {
+            "/data/data/com.netease.cloudmusic/shared_prefs/ad.xml",
+            "/data/data/com.netease.cloudmusic/shared_prefs/ab_test_config.xml"
+        };
+        for (String path : paths) {
+            try {
+                File f = new File(path);
+                if (!f.exists()) continue;
+                String s = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+                String fixed = s.replaceAll("(name=\"key_oaid\"\\s*>\\s*<string>)[^<]*(</string>)", "$1" + target + "$2");
+                if (!fixed.equals(s)) {
+                    Files.write(f.toPath(), fixed.getBytes(StandardCharsets.UTF_8));
+                    XposedBridge.log(TAG + " 已修正 OAID 缓存: " + path);
+                }
+            } catch (Throwable ignore) {}
+        }
     }
 
     /** App 启动时恢复系统属性：执行 GUI 推送时生成的 resetprop 脚本 */

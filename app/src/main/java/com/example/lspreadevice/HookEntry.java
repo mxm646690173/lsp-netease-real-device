@@ -174,6 +174,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookJni(cl);
         hookUrlOaid();
         hookResponseCapture(cl);
+        hookNetResponseBody(cl);
         hookHideSuPaths(cl);
         boolean antiEmu = isAntiEmuEnabled();
         XposedBridge.log(TAG + " 反模拟器识别=" + (antiEmu ? "开启" : "关闭"));
@@ -258,6 +259,43 @@ public class HookEntry implements IXposedHookLoadPackage {
                 });
             XposedBridge.log(TAG + " OK: hide su paths hook");
         } catch (Throwable t) { XposedBridge.log(TAG + " SKIP hide su paths: " + t.getMessage()); }
+    }
+
+    /** 抓取网络响应体：hook OkHttp ResponseBody.string() 与网易云响应记录构造，定位登录拦截的服务端返回 */
+    private void hookNetResponseBody(ClassLoader cl) {
+        try {
+            XposedBridge.hookAllMethods(XposedHelpers.findClass("okhttp3.ResponseBody", cl), "string",
+                new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        try {
+                            Object r = p.getResult();
+                            if (r instanceof String) {
+                                String s = (String) r;
+                                if (s.length() > 4000) s = s.substring(0, 4000);
+                                XposedBridge.log(TAG + " RESP_BODY=" + s);
+                            }
+                        } catch (Throwable ignore) {}
+                    }
+                });
+            XposedBridge.log(TAG + " OK: net response body hook");
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP net response body: " + t.getMessage()); }
+        try {
+            XposedBridge.hookAllMethods(XposedHelpers.findClass("com.netease.cloudmusic.network.utils.ResponseBasic", cl), "<init>",
+                new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        try {
+                            StringBuilder sb = new StringBuilder(" RESP_BASIC ");
+                            if (p.args != null) for (Object o : p.args) {
+                                if (o == null) { sb.append("null | "); continue; }
+                                String v = String.valueOf(o); if (v.length() > 500) v = v.substring(0, 500);
+                                sb.append(v).append(" | ");
+                            }
+                            XposedBridge.log(TAG + sb.toString());
+                        } catch (Throwable ignore) {}
+                    }
+                });
+            XposedBridge.log(TAG + " OK: ResponseBasic hook");
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP ResponseBasic: " + t.getMessage()); }
     }
 
     /** 全局 URL OAID 替换：hook URL 构造，把任意 oaid 参数替换为 profile 值 */

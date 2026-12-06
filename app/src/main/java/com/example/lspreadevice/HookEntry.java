@@ -57,6 +57,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         XposedBridge.log(TAG + " 匹配目标包: " + lpparam.packageName);
         loadProfile();
         fixOaidCache();
+        fixOaidEverywhere();
         restoreSystemProps();
         XposedBridge.log(TAG + " 使用参数: " + P.get("brand") + " " + P.get("model") + " IMEI=" + P.get("imei"));
         final ClassLoader cl = lpparam.classLoader;
@@ -218,6 +219,41 @@ public class HookEntry implements IXposedHookLoadPackage {
                     XposedBridge.log(TAG + " 已修正 OAID 缓存: " + path);
                 }
             } catch (Throwable ignore) {}
+        }
+    }
+
+    /** 全盘字节替换所有缓存中的旧 OAID（MMKV/XML/DB/cookie 中的 UUID 等长，直接替换） */
+    private void fixOaidEverywhere() {
+        String target = P.get("oaid");
+        if (target == null || target.length() != 36) return;
+        String[] knownOld = {"23044b6e-aac7-0244-08f2-79e5b56f52d8"};
+        File base = new File("/data/data/com.netease.cloudmusic");
+        File[] dirs = {new File(base,"shared_prefs"), new File(base,"files/mmkv"), new File(base,"databases"), new File(base,"app_webview/Default")};
+        for (String old : knownOld) {
+            if (old.equals(target)) continue;
+            byte[] from = old.getBytes(StandardCharsets.UTF_8);
+            byte[] to = target.getBytes(StandardCharsets.UTF_8);
+            if (from.length != to.length) continue;
+            for (File dir : dirs) {
+                File[] fs = dir.listFiles();
+                if (fs == null) continue;
+                for (File f : fs) {
+                    if (!f.isFile() || f.length() > 20 * 1024 * 1024) continue;
+                    try {
+                        byte[] data = Files.readAllBytes(f.toPath());
+                        boolean hit = false;
+                        for (int i = 0; i + from.length <= data.length; i++) {
+                            boolean m = true;
+                            for (int j = 0; j < from.length; j++) { if (data[i+j] != from[j]) { m = false; break; } }
+                            if (m) { System.arraycopy(to, 0, data, i, to.length); hit = true; i += to.length - 1; }
+                        }
+                        if (hit) {
+                            Files.write(f.toPath(), data);
+                            XposedBridge.log(TAG + " OAID缓存已修正: " + f.getPath());
+                        }
+                    } catch (Throwable ignore) {}
+                }
+            }
         }
     }
 

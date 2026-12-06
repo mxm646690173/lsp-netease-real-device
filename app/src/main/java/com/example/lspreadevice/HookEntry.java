@@ -672,10 +672,16 @@ public class HookEntry implements IXposedHookLoadPackage {
 
     private String replaceArrayFirst(String s,String k,String v){
         if(v==null)return s;
-        String pre="%22"+k+"%22%3A%5B%22";int i=0;
+        // replace the ENTIRE URL-encoded JSON array with a single profile cpuModel element,
+        // so stale native values (e.g. MSM8998) in later elements cannot leak.
+        String pre="%22"+k+"%22%3A%5B";
+        int i=0;
         while((i=s.indexOf(pre,i))>=0){
-            int st=i+pre.length(),en=s.indexOf("%22",st);if(en<0)break;
-            s=s.substring(0,st)+v+s.substring(en);i=st+v.length();
+            int st=i+pre.length();
+            int en=s.indexOf("%5D",st); // end of array ]
+            if(en<0) break;
+            s=s.substring(0,st)+"%22"+v+"%22"+s.substring(en);
+            i=st+v.length()+4;
         }
         return s;
     }

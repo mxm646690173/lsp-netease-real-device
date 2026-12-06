@@ -212,7 +212,7 @@ public class HookEntry implements IXposedHookLoadPackage {
                 File f = new File(path);
                 if (!f.exists()) continue;
                 String s = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
-                String fixed = s.replaceAll("(name=\"key_oaid\"\\s*>\\s*<string>)[^<]*(</string>)", "$1" + target + "$2");
+                String fixed = s.replaceAll("(<string name=\"key_oaid\">)[^<]*(</string>)", "$1" + target + "$2");
                 if (!fixed.equals(s)) {
                     Files.write(f.toPath(), fixed.getBytes(StandardCharsets.UTF_8));
                     XposedBridge.log(TAG + " 已修正 OAID 缓存: " + path);

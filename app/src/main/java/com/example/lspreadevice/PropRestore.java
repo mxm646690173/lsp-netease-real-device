@@ -13,7 +13,7 @@ public final class PropRestore {
     private static final String[][] MAP = {
         {"model","ro.product.model"},{"brand","ro.product.brand"},
         {"device","ro.product.device"},{"product","ro.product.name"},
-        {"board","ro.board.platform"},{"board","ro.product.board"},
+        {"board","ro.board.platform"},{"board","ro.product.board"},{"hardware","ro.hardware"},
         {"buildId","ro.build.id"},{"fingerprint","ro.build.fingerprint"},
         {"release","ro.build.version.release"},{"baseband","gsm.version.baseband"}
     };

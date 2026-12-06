@@ -285,6 +285,25 @@ public class HookEntry implements IXposedHookLoadPackage {
                 XposedBridge.log(TAG + " OK: mobsec token hook " + t[0]);
             } catch (Throwable e) { XposedBridge.log(TAG + " SKIP mobsec " + t[0] + ": " + e.getMessage()); }
         }
+        // Result.getToken / WatchManResult.getCode,getMsg: 暴露易盾实际 token 与风险码
+        String[][] getters = {
+            {"com.netease.mobsec.xs.network.Result","getToken"},
+            {"com.netease.mobsec.WatchManResult","getCode"},
+            {"com.netease.mobsec.WatchManResult","getMsg"}
+        };
+        for (String[] g : getters) {
+            try {
+                Class<?> c = cl.loadClass(g[0]);
+                XposedBridge.hookAllMethods(c, g[1], new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        try { Object r=p.getResult(); String s=String.valueOf(r);
+                            if(s.length()>300) s=s.substring(0,300);
+                            XposedBridge.log(TAG + " MOBSEC_RESULT " + g[1] + " => " + s);
+                        } catch (Throwable ignore) {}
+                    }
+                });
+            } catch (Throwable ignore) {}
+        }
     }
 
     /** 抓取网络响应体：hook OkHttp ResponseBody.string() 与网易云响应记录构造，定位登录拦截的服务端返回 */

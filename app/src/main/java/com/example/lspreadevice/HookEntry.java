@@ -202,7 +202,7 @@ public class HookEntry implements IXposedHookLoadPackage {
     /** 抓取登录/注册接口的服务端响应体，用于定位风险码来源 */
     private void hookResponseCapture() {
         try {
-            XposedHelpers.findAndHookMethod("java.net.HttpURLConnection", "getInputStream",
+            XposedHelpers.findAndHookMethod(Class.forName("java.net.HttpURLConnection"), "getInputStream",
                 new XC_MethodHook() {
                     @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
                         try {

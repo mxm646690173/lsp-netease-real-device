@@ -325,7 +325,18 @@ public class HookEntry implements IXposedHookLoadPackage {
         s=replaceArrayFirst(s,"android_cpuProperties",P.get("cpuModel"));
         String rom=P.get("romName"), ma=P.get("romManufacturer");
         if(rom!=null&&ma!=null){
-            s=s.replace("%22name%22%3A%22SamSung%22%2C%22ma%22%3A%22samsung%22","%22name%22%3A%22"+rom+"%22%2C%22ma%22%3A%22"+ma+"%22");
+            // 通用替换 rom={"name":"X","ma":"Y"} 中的 X/Y（实测 SDK 上报 Other/空，
+            // 老逻辑只替换 SamSung/samsung，导致 ROM 泄漏真实值）
+            try {
+                java.util.regex.Pattern rp=java.util.regex.Pattern.compile("%22name%22%3A%22[^%22]*%22%2C%22ma%22%3A%22[^%22]*%22");
+                java.util.regex.Matcher rm=rp.matcher(s);
+                if(rm.find()){
+                    String repl="%22name%22%3A%22"+rom+"%22%2C%22ma%22%3A%22"+ma+"%22";
+                    s=s.substring(0,rm.start())+repl+s.substring(rm.end());
+                }
+            }catch(Throwable ignore){
+                s=s.replace("%22name%22%3A%22SamSung%22%2C%22ma%22%3A%22samsung%22","%22name%22%3A%22"+rom+"%22%2C%22ma%22%3A%22"+ma+"%22");
+            }
         }
         return s;
     }

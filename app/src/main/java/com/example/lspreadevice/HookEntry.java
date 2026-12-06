@@ -206,7 +206,8 @@ public class HookEntry implements IXposedHookLoadPackage {
             return;
         }
         try {
-            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "sh " + RESTORE_PROPS_SCRIPT});
+            // su -c 后必须是单个完整命令字符串；用 /system/bin/sh -c 包一层确保正确解析
+            Process p = Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", "su -c \"sh " + RESTORE_PROPS_SCRIPT + "\""});
             int rc = p.waitFor();
             XposedBridge.log(TAG + " 系统属性已恢复 rc=" + rc);
         } catch (Throwable t) {

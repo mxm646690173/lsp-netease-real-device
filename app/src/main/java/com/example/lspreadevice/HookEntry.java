@@ -214,9 +214,12 @@ public class HookEntry implements IXposedHookLoadPackage {
                             java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
                             byte[] buf = new byte[4096]; int n;
                             while ((n = in.read(buf)) > 0 && bos.size() < 100000) bos.write(buf, 0, n);
-                            String body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                            byte[] bytes = bos.toByteArray();
+                            String body = new String(bytes, StandardCharsets.UTF_8);
                             XposedBridge.log(TAG + " RESPONSE URL=" + url);
                             XposedBridge.log(TAG + " RESPONSE BODY=" + (body.length() > 2000 ? body.substring(0, 2000) : body));
+                            // 回放已读取的字节，避免消耗流导致 App 拿到空响应
+                            p.setResult(new java.io.ByteArrayInputStream(bytes));
                         } catch (Throwable ignore) {}
                     }
                 });

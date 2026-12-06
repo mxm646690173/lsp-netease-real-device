@@ -1,29 +1,27 @@
 package com.example.lspreadevice;
 
+import android.util.Log;
 import java.io.File;
+import java.io.FileWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
-/** 从 profile 生成 resetprop 脚本并以 LSP 自身 root 权限执行（不依赖 GUI）。 */
 public final class PropRestore {
+    private static final String TAG = "PropRestore";
     private static final String PROFILE = "/data/local/tmp/lsp_device_profile.json";
 
     private static final String[][] MAP = {
-        {"model","ro.product.model"},
-        {"brand","ro.product.brand"},
-        {"device","ro.product.device"},
-        {"product","ro.product.name"},
-        {"board","ro.board.platform"},
-        {"board","ro.product.board"},
-        {"buildId","ro.build.id"},
-        {"fingerprint","ro.build.fingerprint"},
-        {"release","ro.build.version.release"},
-        {"baseband","gsm.version.baseband"}
+        {"model","ro.product.model"},{"brand","ro.product.brand"},
+        {"device","ro.product.device"},{"product","ro.product.name"},
+        {"board","ro.board.platform"},{"board","ro.product.board"},
+        {"buildId","ro.build.id"},{"fingerprint","ro.build.fingerprint"},
+        {"release","ro.build.version.release"},{"baseband","gsm.version.baseband"}
     };
 
     public static void restore() {
         try {
             File f = new File(PROFILE);
+            Log.i(TAG, "restore start, profile exists=" + f.exists());
             if (!f.exists()) return;
             String json = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
             StringBuilder script = new StringBuilder("#!/system/bin/sh\n");
@@ -36,29 +34,28 @@ public final class PropRestore {
             script.append("resetprop ro.product.cpu.abilist64 arm64-v8a\n");
             for (String[] pair : MAP) {
                 String val = jsonValue(json, pair[0]);
-                if (val != null && !val.isEmpty()) {
-                    script.append("resetprop ").append(pair[1]).append(" ").append(shellQuote(val)).append("\n");
-                }
+                if (val != null && !val.isEmpty()) script.append("resetprop ").append(pair[1]).append(" ").append(shellQuote(val)).append("\n");
             }
-            File scriptFile = new File("/data/local/tmp/lsp_self_restore.sh");
-            Files.write(scriptFile.toPath(), script.toString().getBytes(StandardCharsets.UTF_8));
-            scriptFile.setExecutable(true, false);
-            Process p = Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", "su -c \"sh " + scriptFile.getAbsolutePath() + "\""});
-            p.waitFor();
-        } catch (Throwable ignore) {}
+            // 写到 app 私有目录（一定可写），再用 su 复制到 /data/local/tmp 并执行
+            File priv = new File("/data/data/com.example.lspreadevice/lsp_restore.sh");
+            FileWriter fw = new FileWriter(priv, false);
+            fw.write(script.toString()); fw.close();
+            Log.i(TAG, "script written to " + priv + " size=" + priv.length());
+            String cmd = "cp " + priv.getAbsolutePath() + " /data/local/tmp/lsp_self_restore.sh; chmod 755 /data/local/tmp/lsp_self_restore.sh; sh /data/local/tmp/lsp_self_restore.sh";
+            Process p = Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", "su -c \"" + cmd + "\""});
+            int rc = p.waitFor();
+            Log.i(TAG, "restore done rc=" + rc);
+        } catch (Throwable t) {
+            Log.e(TAG, "restore failed: " + t);
+        }
     }
 
-    /** 纯 indexOf 解析，避免正则转义问题 */
     private static String jsonValue(String json, String key) {
         String needle = "\"" + key + "\"";
-        int i = json.indexOf(needle);
-        if (i < 0) return null;
-        int colon = json.indexOf(':', i + needle.length());
-        if (colon < 0) return null;
-        int q1 = json.indexOf('"', colon + 1);
-        if (q1 < 0) return null;
-        int q2 = json.indexOf('"', q1 + 1);
-        if (q2 < 0) return null;
+        int i = json.indexOf(needle); if (i < 0) return null;
+        int c = json.indexOf(':', i + needle.length()); if (c < 0) return null;
+        int q1 = json.indexOf('"', c + 1); if (q1 < 0) return null;
+        int q2 = json.indexOf('"', q1 + 1); if (q2 < 0) return null;
         return json.substring(q1 + 1, q2);
     }
 

@@ -174,6 +174,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookJni(cl);
         hookUrlOaid();
         hookResponseCapture(cl);
+        hookHideSuPaths(cl);
         boolean antiEmu = isAntiEmuEnabled();
         XposedBridge.log(TAG + " 反模拟器识别=" + (antiEmu ? "开启" : "关闭"));
         if (antiEmu) {
@@ -233,6 +234,30 @@ public class HookEntry implements IXposedHookLoadPackage {
                 XposedBridge.log(TAG + " OK: response capture hook " + cn);
             } catch (Throwable t) { XposedBridge.log(TAG + " SKIP response capture " + cn + ": " + t.getMessage()); }
         }
+    }
+
+    /** libnetdev::IsRoot/IsMagisk 通过 JNI CallBooleanMethod(File.exists) 检查 su 路径；让这些路径返回不存在 */
+    private void hookHideSuPaths(ClassLoader cl) {
+        try {
+            XposedHelpers.findAndHookMethod(java.io.File.class, "exists",
+                new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        try {
+                            Object self = p.thisObject;
+                            String path = String.valueOf(XposedHelpers.callMethod(self, "getPath"));
+                            if (path == null) return;
+                            String low = path.toLowerCase();
+                            if (low.equals("/bin/su") || low.equals("/sbin/su") || low.equals("/system/bin/su") ||
+                                low.equals("/system/xbin/su") || low.equals("/system/bin/magisk") ||
+                                low.contains("magisk.db") || low.endsWith("/su")) {
+                                XposedBridge.log(TAG + " HIDDEN-SU-PATH " + path);
+                                p.setResult(false);
+                            }
+                        } catch (Throwable ignore) {}
+                    }
+                });
+            XposedBridge.log(TAG + " OK: hide su paths hook");
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP hide su paths: " + t.getMessage()); }
     }
 
     /** 全局 URL OAID 替换：hook URL 构造，把任意 oaid 参数替换为 profile 值 */

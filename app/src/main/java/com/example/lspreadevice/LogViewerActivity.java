@@ -26,6 +26,7 @@ public class LogViewerActivity extends Activity {
 
     private static final String PROFILE_PATH = "/data/local/tmp/lsp_device_profile.json";
     private static final String CACHE_FILE = "/data/local/tmp/lsp_log_cache.txt";
+    private static final String ANTI_EMU_DISABLED_FLAG = "/data/local/tmp/lsp_anti_emulator.disabled";
 
     private TextView profileText;
     private TextView logText;
@@ -96,6 +97,17 @@ public class LogViewerActivity extends Activity {
         btnRow.addView(cbAuto);
         root.addView(btnRow);
 
+        Button btnAntiEmu = new Button(this);
+        root.addView(btnAntiEmu);
+        refreshAntiEmuButton(btnAntiEmu);
+        btnAntiEmu.setOnClickListener(v -> {
+            try {
+                File flag = new File(ANTI_EMU_DISABLED_FLAG);
+                if (flag.exists()) flag.delete(); else flag.createNewFile();
+            } catch (Exception ignore) {}
+            refreshAntiEmuButton(btnAntiEmu);
+        });
+
         TextView logTitle = new TextView(this);
         logTitle.setText("实时日志 (累积保存):");
         logTitle.setTextSize(14);
@@ -122,6 +134,17 @@ public class LogViewerActivity extends Activity {
         autoRefresh = false;
         handler.removeCallbacks(refreshRunnable);
         super.onDestroy();
+    }
+
+    /** 每台设备独立开关：disabled标志不存在=开启，存在=关闭 */
+    private boolean isAntiEmuEnabled() {
+        return !new File(ANTI_EMU_DISABLED_FLAG).exists();
+    }
+
+    private void refreshAntiEmuButton(Button btn) {
+        boolean on = isAntiEmuEnabled();
+        btn.setText("屏蔽本地模拟器识别: " + (on ? "开启(识别为真机)" : "关闭(恢复默认)"));
+        btn.setBackgroundColor(on ? 0xFF4CAF50 : 0xFF9E9E9E);
     }
 
     private void loadCachedLogs() {

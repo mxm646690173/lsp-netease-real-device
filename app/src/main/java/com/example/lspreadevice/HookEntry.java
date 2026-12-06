@@ -175,6 +175,7 @@ public class HookEntry implements IXposedHookLoadPackage {
 
         hookOaid(cl);
         hookJni(cl);
+        hookUrlOaid();
         boolean antiEmu = isAntiEmuEnabled();
         XposedBridge.log(TAG + " 反模拟器识别=" + (antiEmu ? "开启" : "关闭"));
         if (antiEmu) {
@@ -198,6 +199,30 @@ public class HookEntry implements IXposedHookLoadPackage {
             safeHook(Debug.class,"waitingForDebugger",false);
         }
         XposedBridge.log(TAG+" 所有硬件 Hook 已注入到 "+lpparam.packageName);
+    }
+
+    /** 全局 URL OAID 替换：hook URL 构造，把任意 oaid 参数替换为 profile 值 */
+    private void hookUrlOaid() {
+        try {
+            XposedHelpers.findAndHookConstructor(java.net.URL.class, String.class,
+                new XC_MethodHook() {
+                    @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+                        if (p.args[0] instanceof String) p.args[0] = replaceUrlOaid((String) p.args[0]);
+                    }
+                });
+            XposedBridge.log(TAG + " OK: URL OAID hook");
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP URL OAID hook: " + t.getMessage()); }
+    }
+
+    private String replaceUrlOaid(String url) {
+        String target = P.get("oaid");
+        if (url == null || target == null || !url.contains("oaid")) return url;
+        String uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+        try {
+            url = url.replaceAll("(\"oaid\"\s*:\s*\")" + uuid + "(\")", "$1" + target + "$2");
+            url = url.replaceAll("(oaid%3D|oaid=)" + uuid, "$1" + target);
+        } catch (Throwable ignore) {}
+        return url;
     }
 
     /** 修正广告 SDK 缓存的 OAID：ad.xml key_oaid 是明文旧值，会导致登录接口泄漏 */

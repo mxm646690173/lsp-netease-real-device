@@ -102,10 +102,22 @@ public class LogViewerActivity extends Activity {
         root.addView(btnAntiEmu);
         refreshAntiEmuButton(btnAntiEmu);
         btnAntiEmu.setOnClickListener(v -> {
+            // app uid cannot write /data/local/tmp (drwxrwx--x shell:shell);
+            // use root su to toggle the flag. Fallback to direct write for rooted-in-app builds.
+            boolean done = false;
             try {
-                File flag = new File(ANTI_EMU_DISABLED_FLAG);
-                if (flag.exists()) flag.delete(); else flag.createNewFile();
-            } catch (Exception ignore) {}
+                String cmd = (new File(ANTI_EMU_DISABLED_FLAG).exists()
+                    ? "rm -f " : "touch ") + ANTI_EMU_DISABLED_FLAG;
+                Process p = Runtime.getRuntime().exec(new String[]{"/system/bin/sh","-c","su -c \"" + cmd + "\""});
+                int rc = p.waitFor();
+                done = (rc == 0);
+            } catch (Throwable ignore) {}
+            if (!done) {
+                try {
+                    File flag = new File(ANTI_EMU_DISABLED_FLAG);
+                    if (flag.exists()) flag.delete(); else flag.createNewFile();
+                } catch (Throwable ignore) {}
+            }
             refreshAntiEmuButton(btnAntiEmu);
         });
 

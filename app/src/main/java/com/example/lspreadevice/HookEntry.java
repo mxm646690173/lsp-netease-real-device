@@ -595,6 +595,32 @@ public class HookEntry implements IXposedHookLoadPackage {
         return s;
     }
 
+    /** adextjson 的 android_id = base64("null\t00:MAC\tandroidId\tdeviceId")，native 直读真实值，需用 profile 重建 */
+    private String replaceAdextAndroidId(String s) {
+        if (s == null) return s;
+        String mac = P.get("macWifi");
+        String aid = P.get("androidId");
+        String did = P.get("deviceId");
+        if (mac == null || aid == null || did == null) return s;
+        try {
+            String compact = mac.replace(":", "").toLowerCase();
+            if (compact.length() == 12) compact = "00:" + compact;
+            String raw = "null\t" + compact + "\t" + aid + "\t" + did;
+            String b64 = android.util.Base64.encodeToString(raw.getBytes("UTF-8"), android.util.Base64.NO_WRAP);
+            String enc = b64.replace("=", "%3D");
+            String key = "%22android_id%22%3A%22";
+            int i = 0;
+            while ((i = s.indexOf(key, i)) >= 0) {
+                int st = i + key.length();
+                int en = st;
+                while (en < s.length() && s.charAt(en) != '%' && s.charAt(en) != '"' && s.charAt(en) != '&') en++;
+                if (en > st) { s = s.substring(0, st) + enc + s.substring(en); i = st + enc.length(); }
+                else i = st;
+            }
+        } catch (Throwable ignore) {}
+        return s;
+    }
+
     private String sanitize(String s) {
         if(s==null)return s;
         String[] keys={"oaid","imei","androidId","deviceid","imsi","phoneNumber","brand","model",
@@ -607,6 +633,9 @@ public class HookEntry implements IXposedHookLoadPackage {
             "operator","operatorName","countryIso","language","timezone","terminal","carrier","phoneModel","phoneBrand",
             "cpuAbi","cpuAbiList","abi","abiList","primaryCpuAbi","cpu_abi"};
         for(String k:js){String v=P.get(alias(k));if(v!=null)s=replaceJson(s,k,v);}
+        // adextjson uses android_id (snake_case) with base64(real MAC+androidId+deviceId);
+        // rebuild it from profile so native-read real identity cannot leak through ad requests.
+        s=replaceAdextAndroidId(s);
         if(P.get("screenWidth")!=null)s=replaceNum(s,"%22width%22%3A",P.get("screenWidth"));
         if(P.get("screenHeight")!=null)s=replaceNum(s,"%22height%22%3A",P.get("screenHeight"));
         if(P.get("displayDensity")!=null)s=replaceNum(s,"%22density%22%3A",P.get("displayDensity"));

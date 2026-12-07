@@ -622,8 +622,8 @@ public class HookEntry implements IXposedHookLoadPackage {
             if (pm != null && pr != null && pb != null) {
                 // adextjson UA is JSON-escaped (\/) and URL-encoded (%20/%3B/%2F), and may appear
                 // in 2 layers. Replace the OS/model/build token in every form present.
-                s = s.replaceAll("Android%20[0-9.]+%3B%20[A-Za-z0-9_-]+%20Build%2F[A-Za-z0-9_.]+",
-                    "Android%20" + pr + "%3B%20" + pm + "%20Build%2F" + pb);
+                s = s.replaceAll("Android%20[0-9.]+%3B%20[A-Za-z0-9_-]+%20Build%5C\\%2F[A-Za-z0-9_.]+",
+                    "Android%20" + pr + "%3B%20" + pm + "%20Build%5C\\%2F" + pb);
                 s = s.replaceAll("Android [0-9.]+; [A-Za-z0-9_-]+ Build\\/[A-Za-z0-9_.]+",
                     "Android " + pr + "; " + pm + " Build\\/" + pb);
             }

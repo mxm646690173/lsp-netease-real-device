@@ -620,12 +620,12 @@ public class HookEntry implements IXposedHookLoadPackage {
             // also fix embedded UA model: Android%2014%3B%20V2311A%20Build%2FXXX
             String pm = P.get("model"), pr = P.get("release"), pb = P.get("buildId");
             if (pm != null && pr != null && pb != null) {
-                java.util.regex.Pattern up = java.util.regex.Pattern.compile("Android%20[0-9.]+%3B%20[^% ]+%20Build%2F[^% ]+");
-                java.util.regex.Matcher um = up.matcher(s);
-                if (um.find()) {
-                    String repl = "Android%20" + pr + "%3B%20" + pm + "%20Build%2F" + pb;
-                    s = s.substring(0, um.start()) + repl + s.substring(um.end());
-                }
+                // adextjson UA is JSON-escaped (\/) and URL-encoded (%20/%3B/%2F), and may appear
+                // in 2 layers. Replace the OS/model/build token in every form present.
+                s = s.replaceAll("Android%20[0-9.]+%3B%20[A-Za-z0-9_-]+%20Build%2F[A-Za-z0-9_.]+",
+                    "Android%20" + pr + "%3B%20" + pm + "%20Build%2F" + pb);
+                s = s.replaceAll("Android [0-9.]+; [A-Za-z0-9_-]+ Build\\/[A-Za-z0-9_.]+",
+                    "Android " + pr + "; " + pm + " Build\\/" + pb);
             }
         } catch (Throwable ignore) {}
         return s;

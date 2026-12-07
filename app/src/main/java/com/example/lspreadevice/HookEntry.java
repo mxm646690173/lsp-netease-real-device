@@ -603,9 +603,8 @@ public class HookEntry implements IXposedHookLoadPackage {
         String did = P.get("deviceId");
         if (mac == null || aid == null || did == null) return s;
         try {
-            String compact = mac.replace(":", "").toLowerCase();
-            if (compact.length() == 12) compact = "00:" + compact;
-            String raw = "null\t" + compact + "\t" + aid + "\t" + did;
+            String macFmt = mac.toLowerCase();
+            String raw = "null\t" + macFmt + "\t" + aid + "\t" + did;
             String b64 = android.util.Base64.encodeToString(raw.getBytes("UTF-8"), android.util.Base64.NO_WRAP);
             String enc = b64.replace("=", "%3D");
             String key = "%22android_id%22%3A%22";

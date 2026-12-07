@@ -608,6 +608,7 @@ public class HookEntry implements IXposedHookLoadPackage {
             String b64 = android.util.Base64.encodeToString(raw.getBytes("UTF-8"), android.util.Base64.NO_WRAP);
             String enc = b64.replace("=", "%3D");
             String key = "%22android_id%22%3A%22";
+            XposedBridge.log(TAG + " ADEXT keyIdx=" + s.indexOf(key) + " enc=" + enc.substring(0, Math.min(40, enc.length())));
             int i = 0;
             while ((i = s.indexOf(key, i)) >= 0) {
                 int st = i + key.length();

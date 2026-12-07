@@ -616,6 +616,16 @@ public class HookEntry implements IXposedHookLoadPackage {
                 if (en > st) { s = s.substring(0, st) + enc + s.substring(en); i = st + enc.length(); }
                 else i = st;
             }
+            // also fix embedded UA model: Android%2014%3B%20V2311A%20Build%2FXXX
+            String pm = P.get("model"), pr = P.get("release"), pb = P.get("buildId");
+            if (pm != null && pr != null && pb != null) {
+                java.util.regex.Pattern up = java.util.regex.Pattern.compile("Android%20[0-9.]+%3B%20[^% ]+%20Build%2F[^% ]+");
+                java.util.regex.Matcher um = up.matcher(s);
+                if (um.find()) {
+                    String repl = "Android%20" + pr + "%3B%20" + pm + "%20Build%2F" + pb;
+                    s = s.substring(0, um.start()) + repl + s.substring(um.end());
+                }
+            }
         } catch (Throwable ignore) {}
         return s;
     }

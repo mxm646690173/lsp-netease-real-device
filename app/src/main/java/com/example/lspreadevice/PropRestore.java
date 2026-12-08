@@ -19,6 +19,17 @@ public final class PropRestore {
     };
 
     public static void restore() {
+        // 优先执行 GUI 推送生成的完整脚本（含 ABI 伪装），它在 BOOT_COMPLETED 后执行是安全的。
+        File guiScript = new File("/data/local/tmp/lsp_restore_props.sh");
+        if (guiScript.exists()) {
+            try {
+                String cmd = "chmod 755 " + guiScript.getAbsolutePath() + " && sh " + guiScript.getAbsolutePath();
+                Process p = Runtime.getRuntime().exec(new String[]{"/system/bin/sh","-c","su -c \"" + cmd + "\""});
+                int rc = p.waitFor();
+                Log.i(TAG, "GUI script executed rc=" + rc);
+                return;
+            } catch (Throwable t) { Log.e(TAG, "GUI script failed: " + t); }
+        }
         try {
             File f = new File(PROFILE);
             Log.i(TAG, "restore start, profile exists=" + f.exists());

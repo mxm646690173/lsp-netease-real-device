@@ -532,37 +532,37 @@ public class HookEntry implements IXposedHookLoadPackage {
             Class<?> sensorCls = android.hardware.Sensor.class;
             XposedHelpers.findAndHookMethod(sensorCls, "getName", new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
-                    Object o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
+                    Object[] o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
                     if (o != null) p.setResult(o[0]);
                 }
             });
             XposedHelpers.findAndHookMethod(sensorCls, "getVendor", new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
-                    Object o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
+                    Object[] o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
                     if (o != null) p.setResult(o[1]);
                 }
             });
             XposedHelpers.findAndHookMethod(sensorCls, "getResolution", new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
-                    Object o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
+                    Object[] o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
                     if (o != null) p.setResult(o[2]);
                 }
             });
             XposedHelpers.findAndHookMethod(sensorCls, "getMaximumRange", new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
-                    Object o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
+                    Object[] o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
                     if (o != null) p.setResult(o[3]);
                 }
             });
             XposedHelpers.findAndHookMethod(sensorCls, "getMinDelay", new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
-                    Object o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
+                    Object[] o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
                     if (o != null) p.setResult(o[4]);
                 }
             });
             XposedHelpers.findAndHookMethod(sensorCls, "getPower", new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
-                    Object o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
+                    Object[] o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
                     if (o != null) p.setResult(o[5]);
                 }
             });
@@ -748,7 +748,8 @@ public class HookEntry implements IXposedHookLoadPackage {
     /** 把 Aegis initializeEngine 的 UA 里真实机型/BuildID/Android版本替换为 profile 值 */
     private String sanitizeUserAgent(String s) {
         if(s==null)return s;
-        String model=(P.get("model")||"").replaceAll("[\\r\\n]+",""), buildId=P.get("buildId"), release=P.get("release");
+        String modelTmp=P.get("model");
+        String model=(modelTmp!=null?modelTmp:"").replaceAll("[\\r\\n]+",""), buildId=P.get("buildId"), release=P.get("release");
         if(buildId!=null) buildId=buildId.replaceAll("[\\r\\n]+","");
         if(release!=null) release=release.replaceAll("[\\r\\n]+","");
         if(model!=null) model=model.replaceAll("[\\r\\n]+","");

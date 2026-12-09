@@ -10,7 +10,11 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
@@ -22,6 +26,7 @@ public class HookEntry implements IXposedHookLoadPackage {
     private static final String TAG = "[LSP-RealDevice]";
     private static final String TARGET_PACKAGE = "com.netease.cloudmusic";
     private static final String PROFILE_PATH = "/data/local/tmp/lsp_device_profile.json";
+    private static final String SENSOR_PROFILE_PATH = "/data/local/tmp/lsp_sensor_profile.json";
     // 反模拟器识别开关：disabled标记不存在=开启(默认)，存在=关闭恢复默认
     private static final String ANTI_EMU_DISABLED_FLAG = "/data/local/tmp/lsp_anti_emulator.disabled";
 
@@ -54,6 +59,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         if (!lpparam.packageName.equals(TARGET_PACKAGE)) return;
         XposedBridge.log(TAG + " 匹配目标包: " + lpparam.packageName);
         loadProfile();
+        loadSensorProfile();
         fixOaidCache();
         fixOaidEverywhere();
         XposedBridge.log(TAG + " 使用参数: " + P.get("brand") + " " + P.get("model") + " IMEI=" + P.get("imei"));
@@ -128,6 +134,7 @@ public class HookEntry implements IXposedHookLoadPackage {
                 else if("ro.build.tags".equals(k))p.setResult("release-keys");
                 else if("ro.build.fingerprint".equals(k))p.setResult(P.get("fingerprint"));
                 else if("ro.product.model".equals(k))p.setResult(P.get("model"));
+                else if("ro.product.marketname".equals(k))p.setResult(P.get("marketname"));
                 else if("ro.product.brand".equals(k))p.setResult(P.get("brand"));
                 else if("ro.product.device".equals(k))p.setResult(P.get("device"));
                 else if("ro.product.board".equals(k))p.setResult(P.get("board"));
@@ -186,6 +193,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookOnePass(cl);
         hookMobsecDeviceSources(cl);
         hookRuntime(cl);
+        hookSensorManager(cl);
 
         if (antiEmu) {
             XC_MethodHook fileHook=new XC_MethodHook(){
@@ -466,6 +474,165 @@ public class HookEntry implements IXposedHookLoadPackage {
         } catch(Throwable t){XposedBridge.log(TAG+" 读取 profile 失败: "+t.getMessage());}
     }
 
+    // ===== 传感器规格/读数（2026-12-09）：type -> [name,vendor,resolution,maxRange,minDelay,power] =====
+    private static final Map<Integer, Object[]> SENSOR_SPECS = new HashMap<>();
+    // type -> 基准值数组 / 噪声幅度
+    private static final Map<Integer, float[]> SENSOR_BASE = new HashMap<>();
+    private static final Map<Integer, Float> SENSOR_NOISE = new HashMap<>();
+    private static final Set<Integer> SENSOR_TYPES = new HashSet<>();
+
+    /** 读 /data/local/tmp/lsp_sensor_profile.json（org.json 为 Android framework 自带，无额外依赖）。 */
+    private void loadSensorProfile() {
+        try {
+            File f = new File(SENSOR_PROFILE_PATH);
+            if (!f.exists()) { XposedBridge.log(TAG + " sensor profile 不存在，跳过传感器 spoof"); return; }
+            JSONObject root = new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+            JSONArray arr = root.optJSONArray("sensors");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject s = arr.getJSONObject(i);
+                    int type = s.getInt("type");
+                    SENSOR_SPECS.put(type, new Object[]{
+                            s.optString("name"), s.optString("vendor"),
+                            (float) s.optDouble("resolution", 1.0),
+                            (float) s.optDouble("maxRange", 1.0),
+                            s.optInt("minDelay", 0), (float) s.optDouble("power", 0.0)});
+                    SENSOR_TYPES.add(type);
+                }
+            }
+            JSONObject vals = root.optJSONObject("sensorValues");
+            if (vals != null) {
+                java.util.Iterator<String> it = vals.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    try {
+                        int type = Integer.parseInt(k);
+                        JSONObject v = vals.getJSONObject(k);
+                        JSONArray base = v.optJSONArray("base");
+                        float[] bf = new float[base == null ? 0 : base.length()];
+                        if (base != null) for (int i = 0; i < base.length(); i++) bf[i] = (float) base.optDouble(i, 0.0);
+                        SENSOR_BASE.put(type, bf);
+                        SENSOR_NOISE.put(type, (float) v.optDouble("noise", 0.0));
+                    } catch (Throwable ignore) {}
+                }
+            }
+            XposedBridge.log(TAG + " 已加载 sensor profile: " + SENSOR_TYPES.size() + " 类传感器");
+        } catch (Throwable t) { XposedBridge.log(TAG + " 读取 sensor profile 失败: " + t.getMessage()); }
+    }
+
+    /**
+     * SensorManager 层 spoof（2026-12-09）：getter 按 type 返回 profile 规格（不 new Sensor）；
+     * getSensorList/getDefaultSensor 反射改真机对象私有字段，失败降级为 getter hook；
+     * onSensorChanged 改写 event.values（基准值+小噪声）。全程 try/catch，只 log 不影响启动。
+     * 仅 TARGET_PACKAGE 调用（handleLoadPackage 开头包过滤）。
+     */
+    private void hookSensorManager(final ClassLoader cl) {
+        if (SENSOR_TYPES.isEmpty()) return;
+        try {
+            Class<?> sensorCls = android.hardware.Sensor.class;
+            XposedHelpers.findAndHookMethod(sensorCls, "getName", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    Object o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
+                    if (o != null) p.setResult(o[0]);
+                }
+            });
+            XposedHelpers.findAndHookMethod(sensorCls, "getVendor", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    Object o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
+                    if (o != null) p.setResult(o[1]);
+                }
+            });
+            XposedHelpers.findAndHookMethod(sensorCls, "getResolution", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    Object o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
+                    if (o != null) p.setResult(o[2]);
+                }
+            });
+            XposedHelpers.findAndHookMethod(sensorCls, "getMaximumRange", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    Object o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
+                    if (o != null) p.setResult(o[3]);
+                }
+            });
+            XposedHelpers.findAndHookMethod(sensorCls, "getMinDelay", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    Object o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
+                    if (o != null) p.setResult(o[4]);
+                }
+            });
+            XposedHelpers.findAndHookMethod(sensorCls, "getPower", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    Object o = SENSOR_SPECS.get(((android.hardware.Sensor) p.thisObject).getType());
+                    if (o != null) p.setResult(o[5]);
+                }
+            });
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: Sensor getter hooks - " + t.getMessage()); }
+
+        try {
+            XposedHelpers.findAndHookMethod(android.hardware.SensorManager.class, "getSensorList", int.class,
+                    new XC_MethodHook() {
+                        @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                            retrofitSensorList(p.getResult());
+                        }
+                    });
+            XposedHelpers.findAndHookMethod(android.hardware.SensorManager.class, "getDefaultSensor", int.class,
+                    new XC_MethodHook() {
+                        @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                            retrofitSensor(p.getResult());
+                        }
+                    });
+            XposedBridge.log(TAG + " OK: SensorManager.getSensorList/getDefaultSensor");
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: SensorManager list hooks - " + t.getMessage()); }
+
+        try {
+            Class<?> listener = cl.loadClass("android.hardware.SensorEventListener");
+            XposedBridge.hookAllMethods(listener, "onSensorChanged", new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+                    if (p.args == null || p.args.length < 1 || p.args[0] == null) return;
+                    android.hardware.SensorEvent e = (android.hardware.SensorEvent) p.args[0];
+                    if (e == null || e.sensor == null) return;
+                    int type = e.sensor.getType();
+                    float[] base = SENSOR_BASE.get(type);
+                    if (base == null) return;
+                    Float nf = SENSOR_NOISE.get(type);
+                    float noise = nf == null ? 0f : nf;
+                    if (e.values != null) {
+                        int n = Math.min(e.values.length, base.length);
+                        for (int i = 0; i < n; i++) {
+                            e.values[i] = base[i] + (noise > 0f ? (float) (Math.random() - 0.5) * 2f * noise : 0f);
+                        }
+                    }
+                    e.accuracy = android.hardware.SensorManager.SENSOR_STATUS_ACCURACY_HIGH;
+                }
+            });
+            XposedBridge.log(TAG + " OK: SensorEventListener.onSensorChanged");
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: onSensorChanged hook - " + t.getMessage()); }
+    }
+
+    /** 反射改 Sensor 私有字段（各版本字段名不同，逐个 try/catch，失败由 getter hook 兜底）。 */
+    private void retrofitSensor(Object sensor) {
+        if (sensor == null) return;
+        try {
+            int type = ((android.hardware.Sensor) sensor).getType();
+            Object[] o = SENSOR_SPECS.get(type);
+            if (o == null) return;
+            safeSetField(sensor, "mName", o[0]);
+            safeSetField(sensor, "mVendor", o[1]);
+        } catch (Throwable ignore) {}
+    }
+
+    private void retrofitSensorList(Object list) {
+        if (list == null) return;
+        try {
+            java.util.List<?> ls = (java.util.List<?>) list;
+            for (Object s : ls) retrofitSensor(s);
+        } catch (Throwable ignore) {}
+    }
+
+    private void safeSetField(Object obj, String field, Object val) {
+        try { XposedHelpers.setObjectField(obj, field, val); } catch (Throwable ignore) {}
+    }
+
     private void hookOaid(ClassLoader cl) {
         // MSA OAID SDK 的 native 方法 com.bun.miitmdid.e.b() 在 houdini x86_64 下
         // 动态注册失败，MdidSdkHelper.<clinit> 抛 UnsatisfiedLinkError 触发风控拦截。
@@ -581,7 +748,10 @@ public class HookEntry implements IXposedHookLoadPackage {
     /** 把 Aegis initializeEngine 的 UA 里真实机型/BuildID/Android版本替换为 profile 值 */
     private String sanitizeUserAgent(String s) {
         if(s==null)return s;
-        String model=P.get("model"), buildId=P.get("buildId"), release=P.get("release");
+        String model=(P.get("model")||"").replaceAll("[\\r\\n]+",""), buildId=P.get("buildId"), release=P.get("release");
+        if(buildId!=null) buildId=buildId.replaceAll("[\\r\\n]+","");
+        if(release!=null) release=release.replaceAll("[\\r\\n]+","");
+        if(model!=null) model=model.replaceAll("[\\r\\n]+","");
         if(model==null||buildId==null||!s.contains("Build/"))return s;
         try {
             java.util.regex.Pattern p=java.util.regex.Pattern.compile("\\(Linux; U; Android [^;]+; [^;]+ Build/[^)]+\\)");
@@ -633,10 +803,12 @@ public class HookEntry implements IXposedHookLoadPackage {
 
     private String sanitize(String s) {
         if(s==null)return s;
+        // 防止参数值中包含换行符导致 HTTP 头部非法（IllegalArgumentException）
+        s = s.replaceAll("[\\r\\n]+", "");
         String[] keys={"oaid","imei","androidId","deviceid","imsi","phoneNumber","brand","model",
             "operator","carrier","serial","baseband","cpuType","cpuModel","QCOMVersion","wifiMac","macAddress",
             "cpuAbi","cpuAbiList","abi","abiList","primaryCpuAbi"};
-        for(String k:keys){String v=P.get(alias(k));if(v!=null)s=replaceQuery(s,k,v);}
+        for(String k:keys){String v=P.get(alias(k));if(v!=null){v=v.replaceAll("[\\r\\n]+","");s=replaceQuery(s,k,v);}}
         String[] js={"oaid","imei","androidId","deviceId","deviceid","imsi","simSerial","iccid","phoneNumber",
             "macWifi","macBt","serial","model","brand","device","product","board","hardware","cpuType","cpuModel",
             "QCOMVersion","bootloader","fingerprint","buildId","baseband","release","sdkInt",
@@ -806,6 +978,7 @@ public class HookEntry implements IXposedHookLoadPackage {
                         else if(k.equals("ro.product.cpu.abi")) p.setResult("arm64-v8a");
                         else if(k.equals("ro.product.cpu.abilist")) p.setResult("arm64-v8a,armeabi-v7a,armeabi");
                         else if(k.equals("ro.product.name")) p.setResult(P.get("device"));
+                        else if(k.equals("ro.product.marketname")) p.setResult(P.get("marketname"));
                         else if(k.equals("ro.product.manufacturer")) p.setResult(P.get("brand"));
                     }
                 });

@@ -13,6 +13,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.Collections;
+import java.util.concurrent.ConcurrentHashMap;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -480,6 +482,10 @@ public class HookEntry implements IXposedHookLoadPackage {
     private static final Map<Integer, float[]> SENSOR_BASE = new HashMap<>();
     private static final Map<Integer, Float> SENSOR_NOISE = new HashMap<>();
     private static final Set<Integer> SENSOR_TYPES = new HashSet<>();
+    // 2026-12-09: 已 hook 的 SensorEventListener 具体实现类，避免 registerListener
+    // 多次注册同一类实例时重复 hook 抛异常/刷日志（线程安全，多线程注册也可能并发）。
+    private static final Set<Class<?>> HOOKED_SENSOR_LISTENER_CLASSES =
+            Collections.newSetFromMap(new ConcurrentHashMap<Class<?>, Boolean>());
 
     /** 读 /data/local/tmp/lsp_sensor_profile.json（org.json 为 Android framework 自带，无额外依赖）。 */
     private void loadSensorProfile() {
@@ -585,28 +591,52 @@ public class HookEntry implements IXposedHookLoadPackage {
         } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: SensorManager list hooks - " + t.getMessage()); }
 
         try {
-            Class<?> listener = cl.loadClass("android.hardware.SensorEventListener");
-            XposedBridge.hookAllMethods(listener, "onSensorChanged", new XC_MethodHook() {
-                @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
-                    if (p.args == null || p.args.length < 1 || p.args[0] == null) return;
-                    android.hardware.SensorEvent e = (android.hardware.SensorEvent) p.args[0];
-                    if (e == null || e.sensor == null) return;
-                    int type = e.sensor.getType();
-                    float[] base = SENSOR_BASE.get(type);
-                    if (base == null) return;
-                    Float nf = SENSOR_NOISE.get(type);
-                    float noise = nf == null ? 0f : nf;
-                    if (e.values != null) {
-                        int n = Math.min(e.values.length, base.length);
-                        for (int i = 0; i < n; i++) {
-                            e.values[i] = base[i] + (noise > 0f ? (float) (Math.random() - 0.5) * 2f * noise : 0f);
+            // 2026-12-09 真机修复：Xposed 不允许 hook 接口抽象方法（原直接 hook
+            // SensorEventListener.onSensorChanged 报 "Cannot hook abstract methods"）。
+            // 改为 hook SensorManager.registerListener 所有重载，从实参中找出具体 listener
+            // 实现类，再 hook 该实现类的 onSensorChanged（非抽象，可 hook）。
+            XposedBridge.hookAllMethods(android.hardware.SensorManager.class, "registerListener",
+                    new XC_MethodHook() {
+                        @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                            if (p.args == null) return;
+                            for (Object arg : p.args) {
+                                if (arg == null) continue;
+                                try {
+                                    if (!android.hardware.SensorEventListener.class.isAssignableFrom(arg.getClass())) continue;
+                                    Class<?> lc = arg.getClass();
+                                    if (HOOKED_SENSOR_LISTENER_CLASSES.contains(lc)) continue;
+                                    XposedBridge.hookAllMethods(lc, "onSensorChanged", sensorEventHook());
+                                    HOOKED_SENSOR_LISTENER_CLASSES.add(lc);
+                                    XposedBridge.log(TAG + " OK: SensorEventListener.onSensorChanged (via registerListener): " + lc.getName());
+                                } catch (Throwable ignore) {}
+                            }
                         }
+                    });
+            XposedBridge.log(TAG + " OK: SensorManager.registerListener hook installed");
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: registerListener hook - " + t.getMessage()); }
+    }
+
+    /** onSensorChanged 的 values 改写逻辑：基准值+小噪声、accuracy=HIGH（供具体 listener 类复用）。 */
+    private XC_MethodHook sensorEventHook() {
+        return new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+                if (p.args == null || p.args.length < 1 || p.args[0] == null) return;
+                android.hardware.SensorEvent e = (android.hardware.SensorEvent) p.args[0];
+                if (e == null || e.sensor == null) return;
+                int type = e.sensor.getType();
+                float[] base = SENSOR_BASE.get(type);
+                if (base == null) return;
+                Float nf = SENSOR_NOISE.get(type);
+                float noise = nf == null ? 0f : nf;
+                if (e.values != null) {
+                    int n = Math.min(e.values.length, base.length);
+                    for (int i = 0; i < n; i++) {
+                        e.values[i] = base[i] + (noise > 0f ? (float) (Math.random() - 0.5) * 2f * noise : 0f);
                     }
-                    e.accuracy = android.hardware.SensorManager.SENSOR_STATUS_ACCURACY_HIGH;
                 }
-            });
-            XposedBridge.log(TAG + " OK: SensorEventListener.onSensorChanged");
-        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: onSensorChanged hook - " + t.getMessage()); }
+                e.accuracy = android.hardware.SensorManager.SENSOR_STATUS_ACCURACY_HIGH;
+            }
+        };
     }
 
     /** 反射改 Sensor 私有字段（各版本字段名不同，逐个 try/catch，失败由 getter hook 兜底）。 */

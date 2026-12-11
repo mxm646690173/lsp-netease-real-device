@@ -80,9 +80,11 @@ public class HookEntry implements IXposedHookLoadPackage {
         safeHook(tm,"getSimOperator",P.get("operator"));
         safeHook(tm,"getSimOperatorName",P.get("operatorName"));
         safeHook(tm,"getSimCountryIso",P.get("countryIso"));
-        safeHook(tm,"getSimState",5);
-        safeHook(tm,"getPhoneType",2);
-        safeHook(tm,"getPhoneCount",1);
+        if(isPhoneIdentitySpoofEnabled()){
+            safeHook(tm,"getSimState",5);
+            safeHook(tm,"getPhoneType",2);
+            safeHook(tm,"getPhoneCount",1);
+        }
         safeHook(tm,"getDeviceSoftwareVersion","1");
 
         safeSetStatic(Build.class,"MODEL",P.get("model"));
@@ -142,7 +144,7 @@ public class HookEntry implements IXposedHookLoadPackage {
                 else if("ro.product.board".equals(k))p.setResult(P.get("board"));
                 else if("ro.product.hardware".equals(k))p.setResult(P.get("hardware"));
                 else if("ro.build.version.release".equals(k))p.setResult(P.get("release"));
-                else if("ro.build.characteristics".equals(k))p.setResult("phone");
+                else if("ro.build.characteristics".equals(k))p.setResult(characteristicsValue());
                 else if("ro.boot.qemu".equals(k))p.setResult("0");
                 else if("ro.kernel.qemu".equals(k))p.setResult("0");
                 else if("ro.board.platform".equals(k))p.setResult(P.get("cpuModel"));
@@ -159,6 +161,13 @@ public class HookEntry implements IXposedHookLoadPackage {
                 else if(k.startsWith("ro.kernel.qemu"))p.setResult("0");
             }
         }, String.class);
+
+        safeHookHook("android.os.SystemProperties","get",cl,new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                String k=(String)p.args[0]; if(k==null)return;
+                if("ro.build.characteristics".equals(k)) p.setResult(characteristicsValue());
+            }
+        }, String.class, String.class);
 
         try {
             XposedHelpers.findAndHookMethod("android.view.Display", cl, "getMetrics", android.util.DisplayMetrics.class,
@@ -934,6 +943,9 @@ public class HookEntry implements IXposedHookLoadPackage {
     private boolean isAntiEmuEnabled() {
         return !new File(ANTI_EMU_DISABLED_FLAG).exists();
     }
+    private static final String NON_PHONE_CHARACTERISTICS = "generic";
+    private boolean isPhoneIdentitySpoofEnabled() { return isAntiEmuEnabled(); }
+    private String characteristicsValue() { return isPhoneIdentitySpoofEnabled() ? "phone" : NON_PHONE_CHARACTERISTICS; }
 
     private void hookEmulatorCheck(ClassLoader cl){
         try{
@@ -1004,7 +1016,7 @@ public class HookEntry implements IXposedHookLoadPackage {
                         String k=(String)p.args[0];
                         if(k==null)return;
                         if(k.startsWith("ro.kernel.qemu")||k.equals("ro.boot.qemu")) p.setResult("0");
-                        else if(k.equals("ro.build.characteristics")) p.setResult("phone");
+                        else if(k.equals("ro.build.characteristics")) p.setResult(characteristicsValue());
                         else if(k.equals("ro.board.platform")) p.setResult(P.get("cpuModel"));
                         else if(k.equals("ro.product.cpu.abi")) p.setResult("arm64-v8a");
                         else if(k.equals("ro.product.cpu.abilist")) p.setResult("arm64-v8a,armeabi-v7a,armeabi");

@@ -125,9 +125,9 @@ public class LogViewerActivity extends Activity {
                 String syncCmd = "su -c \"resetprop ro.build.characteristics " + value + " && sed -i 's/^resetprop ro.build.characteristics .*/resetprop ro.build.characteristics " + value + "/' /data/local/tmp/lsp_restore_props.sh\"";
                 Process sp = Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", syncCmd});
                 int src = sp.waitFor();
-                de.robv.android.xposed.XposedBridge.log("[LSP-RealDevice] GUI characteristics sync value=" + value + " rc=" + src);
+                android.util.Log.i("LSP-RealDevice", "[LSP-RealDevice] GUI characteristics sync value=" + value + " rc=" + src);
             } catch (Throwable t) {
-                de.robv.android.xposed.XposedBridge.log("[LSP-RealDevice] GUI characteristics sync failed: " + t.getMessage());
+                android.util.Log.i("LSP-RealDevice", "[LSP-RealDevice] GUI characteristics sync failed: " + t.getMessage());
             }
             refreshAntiEmuButton(btnAntiEmu);
         });

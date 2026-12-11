@@ -118,6 +118,17 @@ public class LogViewerActivity extends Activity {
                     if (flag.exists()) flag.delete(); else flag.createNewFile();
                 } catch (Throwable ignore) {}
             }
+            // flag 切换后尝试即时同步 native property 与恢复脚本；app 进程 su 可能失败，
+            // 仅记录 rc，不阻断按钮状态；Zygisk 与 Python 侧仍会兜底。
+            try {
+                String value = new File(ANTI_EMU_DISABLED_FLAG).exists() ? "generic" : "phone";
+                String syncCmd = "su -c \"resetprop ro.build.characteristics " + value + " && sed -i 's/^resetprop ro.build.characteristics .*/resetprop ro.build.characteristics " + value + "/' /data/local/tmp/lsp_restore_props.sh\"";
+                Process sp = Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", syncCmd});
+                int src = sp.waitFor();
+                de.robv.android.xposed.XposedBridge.log("[LSP-RealDevice] GUI characteristics sync value=" + value + " rc=" + src);
+            } catch (Throwable t) {
+                de.robv.android.xposed.XposedBridge.log("[LSP-RealDevice] GUI characteristics sync failed: " + t.getMessage());
+            }
             refreshAntiEmuButton(btnAntiEmu);
         });
 

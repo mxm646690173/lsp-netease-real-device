@@ -38,7 +38,8 @@ public final class PropRestore {
             StringBuilder script = new StringBuilder("#!/system/bin/sh\n");
             // 只恢复安全的品牌/型号/版本属性；ABI/arch/cpu.abi 绝不能在这里改，
             // 否则系统启动时 Zygote 加载错误架构库会导致无法开机。
-            script.append("resetprop ro.build.characteristics phone\n");
+            boolean emuDisabled = new File("/data/local/tmp/lsp_anti_emulator.disabled").exists();
+            script.append("resetprop ro.build.characteristics ").append(emuDisabled ? "generic" : "phone").append("\n");
             script.append("resetprop ro.boot.qemu 0\n");
             script.append("resetprop ro.kernel.qemu 0\n");
             for (String[] pair : MAP) {

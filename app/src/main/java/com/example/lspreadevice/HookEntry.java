@@ -943,7 +943,7 @@ public class HookEntry implements IXposedHookLoadPackage {
     private boolean isAntiEmuEnabled() {
         return !new File(ANTI_EMU_DISABLED_FLAG).exists();
     }
-    private static final String NON_PHONE_CHARACTERISTICS = "generic";
+    private static final String NON_PHONE_CHARACTERISTICS = "tablet";
     private boolean isPhoneIdentitySpoofEnabled() { return isAntiEmuEnabled(); }
     private String characteristicsValue() { return isPhoneIdentitySpoofEnabled() ? "phone" : NON_PHONE_CHARACTERISTICS; }
 

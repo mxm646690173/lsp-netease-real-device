@@ -31,6 +31,8 @@ public class HookEntry implements IXposedHookLoadPackage {
     private static final String SENSOR_PROFILE_PATH = "/data/local/tmp/lsp_sensor_profile.json";
     // 反模拟器识别开关：disabled标记不存在=开启(默认)，存在=关闭恢复默认
     private static final String ANTI_EMU_DISABLED_FLAG = "/data/local/tmp/lsp_anti_emulator.disabled";
+    // 全量显示参数接管开关：文件存在=启用（网易云读 profile 显示值），不存在=默认关闭零风险
+    private static final String FULL_DISPLAY_FLAG = "/data/local/tmp/enable_full_display_spoof";
 
     private static final String[] SU_PATHS = {
             "/sbin/su", "/system/bin/su", "/system/xbin/su", "/system/bin/failsafe/su",
@@ -223,6 +225,9 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookNetResponseBody(cl);
         hookOkHttpFields(cl);
         hookHideSuPaths(cl);
+        boolean fullDisplay = new File(FULL_DISPLAY_FLAG).exists();
+        XposedBridge.log(TAG + " 全量显示参数接管=" + (fullDisplay ? "开启" : "关闭"));
+        if (fullDisplay) hookFullDisplay(cl);
         boolean antiEmu = isAntiEmuEnabled();
         XposedBridge.log(TAG + " 反模拟器识别=" + (antiEmu ? "开启" : "关闭"));
         if (antiEmu) {
@@ -286,6 +291,87 @@ public class HookEntry implements IXposedHookLoadPackage {
     }
 
     /** libnetdev::IsRoot/IsMagisk 通过 JNI CallBooleanMethod(File.exists) 检查 su 路径；让这些路径返回不存在 */
+    /** 把 DisplayMetrics 统一改成 profile 显示值（真实显示不动，仅 App 进程内读取值）。 */
+    private void applyProfileMetrics(android.util.DisplayMetrics m) {
+        try {
+            m.density=Float.parseFloat(P.get("displayDensity"))/160f;
+            m.densityDpi=Integer.parseInt(P.get("displayDensity"));
+            m.scaledDensity=m.density;
+            m.widthPixels=Integer.parseInt(P.get("screenWidth"));
+            m.heightPixels=Integer.parseInt(P.get("screenHeight"));
+            m.xdpi=m.ydpi=(float)Integer.parseInt(P.get("displayDensity"));
+        } catch(Throwable ignore) {}
+    }
+
+    /** G1 Display.getRealMetrics / G2 WindowMetrics / G3 Resources.getConfiguration：仅在 fullDisplay 开关开启时安装。 */
+    private void hookFullDisplay(ClassLoader cl) {
+        // G1: Display.getRealMetrics
+        try {
+            XposedHelpers.findAndHookMethod("android.view.Display", cl, "getRealMetrics", android.util.DisplayMetrics.class,
+                new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        try { if (p.args!=null && p.args.length>0 && p.args[0]!=null) applyProfileMetrics((android.util.DisplayMetrics)p.args[0]); } catch(Throwable ignore){}
+                    }
+                });
+            XposedBridge.log(TAG+" OK: Display.getRealMetrics");
+        } catch(Throwable t){ XposedBridge.log(TAG+" SKIP: Display.getRealMetrics"); }
+
+        // G2: WindowMetrics.getBounds / getDensity（精确无参签名，返回类型校验后才替换）
+        try {
+            Class<?> c = XposedHelpers.findClass("android.view.WindowMetrics", cl);
+            final int w = Integer.parseInt(P.get("screenWidth"));
+            final int h = Integer.parseInt(P.get("screenHeight"));
+            final int d = Integer.parseInt(P.get("displayDensity"));
+            try {
+                XposedHelpers.findAndHookMethod(c, "getBounds", new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        try {
+                            Object r = p.getResult();
+                            if (r instanceof android.graphics.Rect) p.setResult(new android.graphics.Rect(0,0,w,h));
+                        } catch(Throwable ignore){}
+                    }
+                });
+                XposedBridge.log(TAG+" OK: WindowMetrics.getBounds");
+            } catch(Throwable t){ XposedBridge.log(TAG+" SKIP: WindowMetrics.getBounds"); }
+            try {
+                XposedHelpers.findAndHookMethod(c, "getDensity", new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        try {
+                            Object r = p.getResult();
+                            if (r instanceof Integer) p.setResult(d);
+                        } catch(Throwable ignore){}
+                    }
+                });
+                XposedBridge.log(TAG+" OK: WindowMetrics.getDensity");
+            } catch(Throwable t){ XposedBridge.log(TAG+" SKIP: WindowMetrics.getDensity"); }
+        } catch(Throwable t){ XposedBridge.log(TAG+" SKIP: WindowMetrics class"); }
+
+        // G3: Resources.getConfiguration（改副本，不污染 Resources 内部真实对象）
+        try {
+            XposedHelpers.findAndHookMethod("android.content.res.Resources", cl, "getConfiguration", new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try {
+                        Object r = p.getResult();
+                        if (!(r instanceof android.content.res.Configuration)) return;
+                        android.content.res.Configuration orig = (android.content.res.Configuration) r;
+                        android.content.res.Configuration copy = new android.content.res.Configuration(orig);
+                        int d = Integer.parseInt(P.get("displayDensity"));
+                        int w = Integer.parseInt(P.get("screenWidth"));
+                        int h = Integer.parseInt(P.get("screenHeight"));
+                        copy.densityDpi=d;
+                        copy.screenWidthDp=Math.round(w/(d/160f));
+                        copy.screenHeightDp=Math.round(h/(d/160f));
+                        copy.smallestScreenWidthDp=Math.min(copy.screenWidthDp,copy.screenHeightDp);
+                        copy.screenLayout=(copy.screenLayout & ~android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK)|android.content.res.Configuration.SCREENLAYOUT_SIZE_NORMAL;
+                        copy.screenLayout=(copy.screenLayout & ~android.content.res.Configuration.SCREENLAYOUT_LONG_MASK)|android.content.res.Configuration.SCREENLAYOUT_LONG_NO;
+                        p.setResult(copy);
+                    } catch(Throwable ignore){}
+                }
+            });
+            XposedBridge.log(TAG+" OK: Resources.getConfiguration");
+        } catch(Throwable t){ XposedBridge.log(TAG+" SKIP: Resources.getConfiguration"); }
+    }
+
     private void hookHideSuPaths(ClassLoader cl) {
         try {
             XposedHelpers.findAndHookMethod(java.io.File.class, "exists",

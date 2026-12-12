@@ -162,10 +162,37 @@ public class HookEntry implements IXposedHookLoadPackage {
             }
         }, String.class);
 
+        // 两参 get(key,default) 无条件安装：镜像一参 ABI 映射，不受 antiEmu 门控，避免关闭态暴露 raw x86_64。
         safeHookHook("android.os.SystemProperties","get",cl,new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
                 String k=(String)p.args[0]; if(k==null)return;
-                if("ro.build.characteristics".equals(k)) p.setResult(characteristicsValue());
+                if("ro.debuggable".equals(k))p.setResult("0");
+                else if("ro.secure".equals(k))p.setResult("1");
+                else if("ro.build.type".equals(k))p.setResult("user");
+                else if("ro.build.tags".equals(k))p.setResult("release-keys");
+                else if("ro.build.fingerprint".equals(k))p.setResult(P.get("fingerprint"));
+                else if("ro.product.model".equals(k))p.setResult(P.get("model"));
+                else if("ro.product.marketname".equals(k))p.setResult(P.get("marketname"));
+                else if("ro.product.brand".equals(k))p.setResult(P.get("brand"));
+                else if("ro.product.device".equals(k))p.setResult(P.get("device"));
+                else if("ro.product.board".equals(k))p.setResult(P.get("board"));
+                else if("ro.product.hardware".equals(k))p.setResult(P.get("hardware"));
+                else if("ro.build.version.release".equals(k))p.setResult(P.get("release"));
+                else if("ro.build.characteristics".equals(k))p.setResult(characteristicsValue());
+                else if("ro.boot.qemu".equals(k))p.setResult("0");
+                else if("ro.kernel.qemu".equals(k))p.setResult("0");
+                else if("ro.board.platform".equals(k))p.setResult(P.get("cpuModel"));
+                else if("ro.product.cpu.abi".equals(k))p.setResult("arm64-v8a");
+                else if("ro.product.cpu.abilist".equals(k))p.setResult("arm64-v8a,armeabi-v7a,armeabi");
+                else if("ro.product.cpu.abi64".equals(k))p.setResult("arm64-v8a");
+                else if("ro.product.cpu.abilist64".equals(k))p.setResult("arm64-v8a");
+                else if("ro.product.cpu.abilist32".equals(k))p.setResult("armeabi-v7a,armeabi");
+                else if(k.startsWith("ro.odm.product.cpu.abi")||k.startsWith("ro.system.product.cpu.abi")||k.startsWith("ro.vendor.product.cpu.abi"))p.setResult("arm64-v8a,armeabi-v7a,armeabi");
+                else if("ro.product.name".equals(k))p.setResult(P.get("device"));
+                else if("ro.product.manufacturer".equals(k)||"ro.product.vendor.manufacturer".equals(k))p.setResult(P.get("brand"));
+                else if("ro.boot.hardware".equals(k))p.setResult(P.get("hardware"));
+                else if("ro.boot.platform_name".equals(k))p.setResult(P.get("cpuModel"));
+                else if(k.startsWith("ro.kernel.qemu"))p.setResult("0");
             }
         }, String.class, String.class);
 
@@ -194,6 +221,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookUrlOaid();
         hookResponseCapture(cl);
         hookNetResponseBody(cl);
+        hookOkHttpFields(cl);
         hookHideSuPaths(cl);
         boolean antiEmu = isAntiEmuEnabled();
         XposedBridge.log(TAG + " 反模拟器识别=" + (antiEmu ? "开启" : "关闭"));
@@ -362,6 +390,51 @@ public class HookEntry implements IXposedHookLoadPackage {
         } catch (Throwable t) { XposedBridge.log(TAG + " SKIP ResponseBasic: " + t.getMessage()); }
     }
 
+
+    /** 只读字段可观测：只记录 URL path/query 参数名与 value 长度、header 名与 value 长度，绝不记录任何值原文。 */
+    private void hookOkHttpFields(ClassLoader cl) {
+        try {
+            Class<?> builder = XposedHelpers.findClass("okhttp3.Request$Builder", cl);
+            XposedHelpers.findAndHookMethod(builder, "build", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try {
+                        Object req = p.getResult();
+                        if (req == null) return;
+                        StringBuilder sb = new StringBuilder(" REQ_FIELDS=");
+                        try {
+                            Object url = XposedHelpers.callMethod(req, "url");
+                            String us = String.valueOf(url);
+                            int q = us.indexOf('?');
+                            sb.append("path=").append(q >= 0 ? us.substring(0, q) : us);
+                            if (q >= 0) {
+                                sb.append(" query=");
+                                for (String pair : us.substring(q + 1).split("&")) {
+                                    int eq = pair.indexOf('=');
+                                    String name = eq >= 0 ? pair.substring(0, eq) : pair;
+                                    int vlen = eq >= 0 ? pair.length() - eq - 1 : 0;
+                                    sb.append(name).append(':').append(vlen).append(',');
+                                }
+                            }
+                        } catch (Throwable ignore) {}
+                        try {
+                            Object headers = XposedHelpers.callMethod(req, "headers");
+                            int size = (Integer) XposedHelpers.callMethod(headers, "size");
+                            sb.append(" headers=");
+                            for (int i = 0; i < size; i++) {
+                                String name = String.valueOf(XposedHelpers.callMethod(headers, "name", i));
+                                Object vo = XposedHelpers.callMethod(headers, "value", i);
+                                sb.append(name).append(':').append(vo == null ? 0 : String.valueOf(vo).length()).append(',');
+                            }
+                        } catch (Throwable ignore) {}
+                        String log = sb.toString();
+                        if (log.length() > 1500) log = log.substring(0, 1500);
+                        XposedBridge.log(TAG + log);
+                    } catch (Throwable ignore) {}
+                }
+            });
+            XposedBridge.log(TAG + " OK: okhttp REQ_FIELDS hook");
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP okhttp REQ_FIELDS: " + t.getMessage()); }
+    }
     /** 全局 URL OAID 替换：hook URL 构造，把任意 oaid 参数替换为 profile 值 */
     private void hookUrlOaid() {
         try {

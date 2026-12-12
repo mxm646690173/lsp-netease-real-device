@@ -1020,7 +1020,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         if(P.get("screenWidth")!=null)s=replaceNum(s,"%22width%22%3A",P.get("screenWidth"));
         if(P.get("screenHeight")!=null)s=replaceNum(s,"%22height%22%3A",P.get("screenHeight"));
         if(P.get("displayDensity")!=null)s=replaceNum(s,"%22density%22%3A",P.get("displayDensity"));
-        s=replaceArrayFirst(s,"android_cpuProperties",P.get("cpuModel"));
+        s=replaceCpuPropertiesArray(s,P.get("cpuModel"));
         String rom=P.get("romName"), ma=P.get("romManufacturer");
         if(rom!=null&&ma!=null){
             // 通用替换 rom={"name":"X","ma":"Y"} 中的 X/Y（实测 SDK 上报 Other/空，
@@ -1082,18 +1082,103 @@ public class HookEntry implements IXposedHookLoadPackage {
 
     private String replaceArrayFirst(String s,String k,String v){
         if(v==null)return s;
-        // replace the ENTIRE URL-encoded JSON array with a single profile cpuModel element,
-        // so stale native values (e.g. MSM8998) in later elements cannot leak.
-        // actual format: %22android_cpuProperties%22%3A%22%5B%5C%22elem1%5C%22%2C...%5C%22elemN%5C%22%5D%22
-        String pre="%22"+k+"%22%3A%22%5B%5C%22";
-        String end="%5C%22%5D%22";
-        int i=0;
-        while((i=s.indexOf(pre,i))>=0){
-            int st=i+pre.length();
-            int en=s.indexOf(end,st);
-            if(en<0) break;
-            s=s.substring(0,st)+v+end+s.substring(en+end.length());
-            i=st+v.length();
+        try {
+            // 格式1（原有成功格式，保留）：URL编码且元素带转义引号 %5B%5C%22...%5C%22%5D%22
+            {
+                String pre="%22"+k+"%22%3A%22%5B%5C%22";
+                String end="%5C%22%5D%22";
+                int i=0;
+                while((i=s.indexOf(pre,i))>=0){
+                    int st=i+pre.length();
+                    int en=s.indexOf(end,st);
+                    if(en<0) break;
+                    s=s.substring(0,st)+v+end+s.substring(en+end.length());
+                    i=st+v.length();
+                }
+            }
+            // 格式2：JSON 数组字面量（含带前导空格的值），含 key 引号被转义的形态
+            //   "android_cpuProperties":["sun","OPPO","sm8750"," Kirin9020"]
+            //   \"android_cpuProperties\":[\\\"...\\\"]
+            {
+                java.util.regex.Pattern p=java.util.regex.Pattern.compile(
+                    "\\\\?\"" + java.util.regex.Pattern.quote(k) + "\\\\?\"\\s*:\\s*\\[[^\\]]*\\]");
+                java.util.regex.Matcher m=p.matcher(s);
+                StringBuffer sb=new StringBuffer();
+                String repl="\""+k+"\":[\""+v+"\"]";
+                while(m.find()) m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(repl));
+                m.appendTail(sb);
+                s=sb.toString();
+            }
+            // 格式3：URL编码 ruleJson %22k%22%3A%5B%22...%22%5D（元素%22包围、无反斜杠转义）
+            //   前导 %22 可选，覆盖 "android_cpuProperties%22%3A%5B...%5D" 嵌套编码形态
+            {
+                java.util.regex.Pattern p=java.util.regex.Pattern.compile(
+                    "(?:%22)?" + java.util.regex.Pattern.quote(k) + "%22%3A%5B%22.*?%22%5D");
+                java.util.regex.Matcher m=p.matcher(s);
+                StringBuffer sb=new StringBuffer();
+                String repl="%22"+k+"%22%3A%5B%22"+v+"%22%5D";
+                while(m.find()) m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(repl));
+                m.appendTail(sb);
+                s=sb.toString();
+            }
+        } catch(Throwable ignore){}
+        return s;
+    }
+
+    /** 精确处理 android_cpuProperties 的 4 种编码形态，整段替换为单一 profile cpuModel；不跨字段，顺序 B→A→D→C。 */
+    private String replaceCpuPropertiesArray(String s, String v) {
+        if (s == null || v == null) return s;
+        // B: URL编码 + 转义引号（现有成功格式） %22key%22%3A%22%5B%5C%22...%5C%22%5D%22
+        {
+            String pre = "%22android_cpuProperties%22%3A%22%5B%5C%22";
+            String end = "%5C%22%5D%22";
+            int i = 0;
+            while ((i = s.indexOf(pre, i)) >= 0) {
+                int st2 = i + pre.length();
+                int en = s.indexOf(end, st2);
+                if (en < 0) break;
+                s = s.substring(0, st2) + v + s.substring(en);  // end 由 substring(en) 保留
+                i = st2 + v.length();
+            }
+        }
+        // A(ruleJson P0): URL编码无转义 %22key%22%3A%5B...%5D（%5B 不重复）
+        {
+            String pre = "%22android_cpuProperties%22%3A%5B";
+            String end = "%5D";
+            int i = 0;
+            while ((i = s.indexOf(pre, i)) >= 0) {
+                int st2 = i + pre.length();
+                int en = s.indexOf(end, st2);
+                if (en < 0) break;
+                s = s.substring(0, st2) + "%22" + v + "%22" + s.substring(en);  // 保留 %5D
+                i = st2 + v.length() + 4;
+            }
+        }
+        // D: 字符串化 "android_cpuProperties":"[\"...\"]"
+        {
+            String pre = "\"android_cpuProperties\":\"[\\\"";
+            String end = "\\\"]\"";
+            int i = 0;
+            while ((i = s.indexOf(pre, i)) >= 0) {
+                int st2 = i + pre.length();
+                int en = s.indexOf(end, st2);
+                if (en < 0) break;
+                s = s.substring(0, st2) + v + s.substring(en);
+                i = st2 + v.length();
+            }
+        }
+        // C: 原生 JSON 数组 "android_cpuProperties":[...]
+        {
+            String pre = "\"android_cpuProperties\":[";
+            String end = "]";
+            int i = 0;
+            while ((i = s.indexOf(pre, i)) >= 0) {
+                int st2 = i + pre.length();
+                int en = s.indexOf(end, st2);
+                if (en < 0) break;
+                s = s.substring(0, st2) + "\"" + v + "\"" + s.substring(en);  // 保留 ]
+                i = st2 + v.length() + 2;
+            }
         }
         return s;
     }

@@ -33,6 +33,8 @@ public class HookEntry implements IXposedHookLoadPackage {
     private static final String ANTI_EMU_DISABLED_FLAG = "/data/local/tmp/lsp_anti_emulator.disabled";
     // 全量显示参数接管开关：文件存在=启用（网易云读 profile 显示值），不存在=默认关闭零风险
     private static final String FULL_DISPLAY_FLAG = "/data/local/tmp/enable_full_display_spoof";
+    // 只读观测开关（Location + PackageManager）：文件存在=启用，默认关闭
+    private static final String PM_OBSERVE_FLAG = "/data/local/tmp/enable_pm_observe";
 
     private static final String[] SU_PATHS = {
             "/sbin/su", "/system/bin/su", "/system/xbin/su", "/system/bin/failsafe/su",
@@ -225,6 +227,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookNetResponseBody(cl);
         hookOkHttpFields(cl);
         hookHideSuPaths(cl);
+        if (new File(PM_OBSERVE_FLAG).exists()) hookObserveApis(cl);
         boolean fullDisplay = new File(FULL_DISPLAY_FLAG).exists();
         XposedBridge.log(TAG + " 全量显示参数接管=" + (fullDisplay ? "开启" : "关闭"));
         if (fullDisplay) hookFullDisplay(cl);
@@ -370,6 +373,43 @@ public class HookEntry implements IXposedHookLoadPackage {
             });
             XposedBridge.log(TAG+" OK: Resources.getConfiguration");
         } catch(Throwable t){ XposedBridge.log(TAG+" SKIP: Resources.getConfiguration"); }
+    }
+
+    /** P2(收紧)+P3: 只读观测——Location 与 PackageManager 只记录方法名/参数个数/返回类型信息，不打印值、不改返回值、不伪造签名。 */
+    private void hookObserveApis(ClassLoader cl) {
+        if (!new File("/data/local/tmp/enable_pm_observe").exists()) return;
+        // P2: LocationManager.getLastKnownLocation(String) 只读日志，不造坐标
+        try {
+            Class<?> lm = XposedHelpers.findClass("android.location.LocationManager", cl);
+            XposedHelpers.findAndHookMethod(lm, "getLastKnownLocation", String.class, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+                    try { XposedBridge.log(TAG + " LOC_OBSERVE getLastKnownLocation argc=" + (p.args == null ? 0 : p.args.length)); } catch (Throwable ignore) {}
+                }
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try { Object r = p.getResult(); XposedBridge.log(TAG + " LOC_OBSERVE getLastKnownLocation resultType=" + (r == null ? "null" : r.getClass().getSimpleName())); } catch (Throwable ignore) {}
+                }
+            });
+            XposedBridge.log(TAG + " OK: Location observe");
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: Location observe"); }
+        // P3: ApplicationPackageManager 只读观测，不改返回值/不伪造 installer/签名
+        try {
+            Class<?> apm = XposedHelpers.findClass("android.app.ApplicationPackageManager", cl);
+            String[] methods = {"getInstalledPackages", "getInstalledApplications", "getPackageInfo", "getInstallerPackageName", "checkSignatures"};
+            for (final String mn : methods) {
+                try {
+                    XposedBridge.hookAllMethods(apm, mn, new XC_MethodHook() {
+                        @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                            try {
+                                Object r = p.getResult();
+                                String info = (r == null) ? "null" : r.getClass().getSimpleName();
+                                XposedBridge.log(TAG + " PM_OBSERVE " + mn + " argc=" + (p.args == null ? 0 : p.args.length) + " resultType=" + info);
+                            } catch (Throwable ignore) {}
+                        }
+                    });
+                    XposedBridge.log(TAG + " OK: PM observe " + mn);
+                } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: PM observe " + mn); }
+            }
+        } catch (Throwable t) { XposedBridge.log(TAG + " SKIP: PM observe class"); }
     }
 
     private void hookHideSuPaths(ClassLoader cl) {

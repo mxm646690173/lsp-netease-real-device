@@ -90,6 +90,26 @@ public class HookEntry implements IXposedHookLoadPackage {
             safeHook(tm,"getPhoneCount",1);
         }
         safeHook(tm,"getDeviceSoftwareVersion","1");
+        // 补多卡/ICC 身份 getter：方法可能存在性差异，逐个 try-catch，不影响其它 hook
+        try { safeHook(tm,"getIccid",P.get("iccid")); } catch(Throwable ignore){}
+        try { safeHook(tm,"getNetworkCountryIso",P.get("countryIso")); } catch(Throwable ignore){}
+        try {
+            XposedHelpers.findAndHookMethod(tm,"getPhoneTypeForSlot",int.class,new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable { p.setResult(1); }
+            });
+        } catch(Throwable ignore){}
+        // profile 无 msisdn/serviceState 字段：只只读观测，不改写返回值
+        String[] obs={"getServiceState","getMsisdn"};
+        for(final String mn:obs){
+            try{
+                XposedHelpers.findAndHookMethod(tm,mn,new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        try{ Object r=p.getResult(); XposedBridge.log(TAG+" TEL_OBSERVE "+mn+" resultType="+(r==null?"null":r.getClass().getSimpleName())+" argc="+(p.args==null?0:p.args.length)); }catch(Throwable ignore){}
+                    }
+                });
+                XposedBridge.log(TAG+" OK: TEL_OBSERVE "+mn);
+            }catch(Throwable ignore){ XposedBridge.log(TAG+" SKIP: TEL_OBSERVE "+mn); }
+        }
 
         safeSetStatic(Build.class,"MODEL",P.get("model"));
         safeSetStatic(Build.class,"BRAND",P.get("brand"));
@@ -936,6 +956,15 @@ public class HookEntry implements IXposedHookLoadPackage {
                                 if(cn.equals("com.aegis.sdk.AegisNative")&&m.getName().equals("encrypt")&&a[0] instanceof String){
                                     String s=sanitize((String)a[0]); a[0]=s;
                                     XposedBridge.log(TAG+" JNI-SANITIZED AegisNative.encrypt");
+                                    // 显示宽高密度上报验证：只记录字段名+长度，不打印值
+                                    try{
+                                        String src=(String)a[0]; String low=src.toLowerCase();
+                                        String[] probe={"width","height","density","1316","2832","520","1200","2670"};
+                                        for(String key:probe){
+                                            int idx=low.indexOf(key);
+                                            if(idx>=0){ XposedBridge.log(TAG+" DISPLAY_PROBE "+key+" len="+src.length()+" hitAt="+idx); break; }
+                                        }
+                                    }catch(Throwable ignore){}
                                 }
                                 if(cn.equals("com.aegis.sdk.AegisNative")&&m.getName().equals("initializeEngine")){
                                     for(int j=0;j<a.length;j++){ if(a[j] instanceof String) a[j]=sanitizeUserAgent((String)a[j]); }

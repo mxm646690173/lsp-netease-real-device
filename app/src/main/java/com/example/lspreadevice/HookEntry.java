@@ -37,6 +37,11 @@ public class HookEntry implements IXposedHookLoadPackage {
     private static final String PM_OBSERVE_FLAG = "/data/local/tmp/enable_pm_observe";
     // 中风险呈现覆盖+只读观测总开关：文件存在才安装，默认关闭
     private static final String MID_PRESENTATION_FLAG = "/data/local/tmp/enable_mid_presentation_spoof";
+    // hash6 A/B 观测：只记录白名单 header 的 sha256 前6位+长度，不打印原文、不替换值
+    private static final String[] HASH_PROBE_HEADERS = {"x-music-a","x-login-chain-id","MConfig-Info",
+        "X-APM-User","X-APM-UserConfigVer","X-APM-ProductKey","X-APM-PdtConfigVer","X-MUSIC-LOC-SITE",
+        "cm_no_encrypt_native_tag_20220105"};
+    private static final java.util.concurrent.ConcurrentHashMap<String, Long> HASH_PROBE_AT = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static final String[] SU_PATHS = {
             "/sbin/su", "/system/bin/su", "/system/xbin/su", "/system/bin/failsafe/su",
@@ -637,6 +642,24 @@ public class HookEntry implements IXposedHookLoadPackage {
 
 
     /** 只读字段可观测：只记录 URL path/query 参数名与 value 长度、header 名与 value 长度，绝不记录任何值原文。 */
+    private void hashProbeHeader(String name, Object vo) {
+        try {
+            if (name == null || vo == null) return;
+            boolean hit = false;
+            for (String key : HASH_PROBE_HEADERS) { if (key.equalsIgnoreCase(name)) { hit = true; break; } }
+            if (!hit) return;
+            long now = System.currentTimeMillis();
+            Long last = HASH_PROBE_AT.get(name);
+            if (last != null && now - last < 2000L) return;
+            HASH_PROBE_AT.put(name, now);
+            String vs = String.valueOf(vo);
+            byte[] dig = java.security.MessageDigest.getInstance("SHA-256").digest(vs.getBytes("UTF-8"));
+            StringBuilder hs = new StringBuilder();
+            for (int j = 0; j < dig.length && hs.length() < 6; j++) hs.append(String.format("%02x", dig[j] & 0xff));
+            XposedBridge.log(TAG + " HASH_PROBE name=" + name + " len=" + vs.length() + " sha6=" + hs.substring(0, 6));
+        } catch (Throwable ignore) {}
+    }
+
     private void hookOkHttpFields(ClassLoader cl) {
         try {
             Class<?> builder = XposedHelpers.findClass("okhttp3.Request$Builder", cl);
@@ -668,6 +691,7 @@ public class HookEntry implements IXposedHookLoadPackage {
                             for (int i = 0; i < size; i++) {
                                 String name = String.valueOf(XposedHelpers.callMethod(headers, "name", i));
                                 Object vo = XposedHelpers.callMethod(headers, "value", i);
+                                hashProbeHeader(name, vo);
                                 sb.append(name).append(':').append(vo == null ? 0 : String.valueOf(vo).length()).append(',');
                             }
                         } catch (Throwable ignore) {}

@@ -85,17 +85,18 @@ public class HookEntry implements IXposedHookLoadPackage {
         safeHook(tm,"getSimOperatorName",P.get("operatorName"));
         safeHook(tm,"getSimCountryIso",P.get("countryIso"));
         if(isPhoneIdentitySpoofEnabled()){
-            safeHook(tm,"getSimState",5);
-            safeHook(tm,"getPhoneType",2);
+            safeHook(tm,"getSimState",parseIntSafe(P.get("simState"),5));
+            safeHook(tm,"getPhoneType",parseIntSafe(P.get("phoneType"),2));
             safeHook(tm,"getPhoneCount",1);
         }
         safeHook(tm,"getDeviceSoftwareVersion","1");
         // 补多卡/ICC 身份 getter：方法可能存在性差异，逐个 try-catch，不影响其它 hook
         try { safeHook(tm,"getIccid",P.get("iccid")); } catch(Throwable ignore){}
+        try { safeHook(tm,"getIccSerialNumber",P.get("iccid")); } catch(Throwable ignore){}
         try { safeHook(tm,"getNetworkCountryIso",P.get("countryIso")); } catch(Throwable ignore){}
         try {
             XposedHelpers.findAndHookMethod(tm,"getPhoneTypeForSlot",int.class,new XC_MethodHook(){
-                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable { p.setResult(1); }
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable { p.setResult(parseIntSafe(P.get("phoneType"),1)); }
             });
         } catch(Throwable ignore){}
         // profile 无 msisdn/serviceState 字段：只只读观测，不改写返回值
@@ -121,6 +122,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         safeSetStatic(Build.class,"FINGERPRINT",P.get("fingerprint"));
         safeSetStatic(Build.class,"SERIAL",P.get("serial"));
         safeSetStatic(Build.class,"ID",P.get("buildId"));
+        if(P.get("incremental")!=null&&!P.get("incremental").isEmpty())safeSetStatic(android.os.Build.VERSION.class,"INCREMENTAL",P.get("incremental"));
         safeSetStatic(Build.class,"DISPLAY",P.get("buildId"));
         safeSetStatic(Build.class,"TYPE","user");
         safeSetStatic(Build.class,"TAGS","release-keys");
@@ -234,6 +236,7 @@ public class HookEntry implements IXposedHookLoadPackage {
             XposedBridge.log(TAG+" OK: Display.getMetrics");
         } catch(Throwable t){ XposedBridge.log(TAG+" SKIP: Display.getMetrics"); }
 
+        try{ XposedBridge.log(TAG+" TEL_OBSERVE cellProfile mccLen="+(P.get("cellMcc")==null?0:P.get("cellMcc").length())+" mncLen="+(P.get("cellMnc")==null?0:P.get("cellMnc").length())+" lacLen="+(P.get("cellLac")==null?0:P.get("cellLac").length())+" cidLen="+(P.get("cellCid")==null?0:P.get("cellCid").length())); }catch(Throwable ignore){}
         safeHook(tm,"getAllCellInfo",java.util.Collections.emptyList());
         safeHook(tm,"getCellLocation",new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable { p.setResult(null); }
@@ -1252,6 +1255,8 @@ public class HookEntry implements IXposedHookLoadPackage {
         return s;
     }
 
+    private int parseIntSafe(String v,int def){try{return Integer.parseInt(v);}catch(Throwable t){return def;}}
+
     /** 反模拟器识别开关：disabled标记不存在=开启(默认)，存在=关闭 */
     private boolean isAntiEmuEnabled() {
         return !new File(ANTI_EMU_DISABLED_FLAG).exists();
@@ -1425,8 +1430,17 @@ public class HookEntry implements IXposedHookLoadPackage {
             hookReturn(c, "getMaxCpuFreq", "3200000");
             hookReturn(c, "getMinCpuFreq", "300000");
             hookReturn(c, "getNumCores", 8);
-            hookReturn(c, "getTotalInnerStorage", 128L * 1024 * 1024 * 1024L);
-            hookReturn(c, "getAvailableInnerStorage", 64L * 1024 * 1024 * 1024L);
+            String ts=P.get("totalStorage"), av=P.get("availableStorage");
+            if(ts!=null&&av!=null){
+                try{
+                    hookReturn(c,"getTotalInnerStorage",Long.parseLong(ts));
+                    hookReturn(c,"getAvailableInnerStorage",Long.parseLong(av));
+                }catch(Throwable ignore){ XposedBridge.log(TAG+" STORAGE_PROFILE_MISSING invalid values, keep hardcoded"); }
+            }else{
+                hookReturn(c, "getTotalInnerStorage", 128L * 1024 * 1024 * 1024L);
+                hookReturn(c, "getAvailableInnerStorage", 64L * 1024 * 1024 * 1024L);
+                XposedBridge.log(TAG+" STORAGE_PROFILE_MISSING keep hardcoded 128GB/64GB");
+            }
             XposedBridge.log(TAG + " OK: MobSec DeviceInfo getters hooked");
         } catch(Throwable t) { XposedBridge.log(TAG + " SKIP: MobSec DeviceInfo - " + t.getMessage()); }
 

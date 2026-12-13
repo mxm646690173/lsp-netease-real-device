@@ -35,6 +35,8 @@ public class HookEntry implements IXposedHookLoadPackage {
     private static final String FULL_DISPLAY_FLAG = "/data/local/tmp/enable_full_display_spoof";
     // 只读观测开关（Location + PackageManager）：文件存在=启用，默认关闭
     private static final String PM_OBSERVE_FLAG = "/data/local/tmp/enable_pm_observe";
+    // 中风险呈现覆盖+只读观测总开关：文件存在才安装，默认关闭
+    private static final String MID_PRESENTATION_FLAG = "/data/local/tmp/enable_mid_presentation_spoof";
 
     private static final String[] SU_PATHS = {
             "/sbin/su", "/system/bin/su", "/system/xbin/su", "/system/bin/failsafe/su",
@@ -222,19 +224,8 @@ public class HookEntry implements IXposedHookLoadPackage {
             }
         }, String.class, String.class);
 
-        try {
-            XposedHelpers.findAndHookMethod("android.view.Display", cl, "getMetrics", android.util.DisplayMetrics.class,
-                new XC_MethodHook(){
-                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
-                        android.util.DisplayMetrics m=(android.util.DisplayMetrics)p.args[0];
-                        m.density=Float.parseFloat(P.get("displayDensity"))/160f;
-                        m.densityDpi=Integer.parseInt(P.get("displayDensity"));
-                        m.widthPixels=Integer.parseInt(P.get("screenWidth"));
-                        m.heightPixels=Integer.parseInt(P.get("screenHeight"));
-                    }
-                });
-            XposedBridge.log(TAG+" OK: Display.getMetrics");
-        } catch(Throwable t){ XposedBridge.log(TAG+" SKIP: Display.getMetrics"); }
+        // [已禁用] 无条件 Display.getMetrics hook 会篡改 UI 布局输入，违反"只改呈现字符串"边界。
+        // 显示上报仍由 sanitize 中 width/height/density 的 replaceNum 字符串替换负责；DISPLAY_PROBE 只读日志保留。
 
         try{ XposedBridge.log(TAG+" TEL_OBSERVE cellProfile mccLen="+(P.get("cellMcc")==null?0:P.get("cellMcc").length())+" mncLen="+(P.get("cellMnc")==null?0:P.get("cellMnc").length())+" lacLen="+(P.get("cellLac")==null?0:P.get("cellLac").length())+" cidLen="+(P.get("cellCid")==null?0:P.get("cellCid").length())); }catch(Throwable ignore){}
         safeHook(tm,"getAllCellInfo",java.util.Collections.emptyList());
@@ -251,6 +242,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookOkHttpFields(cl);
         hookHideSuPaths(cl);
         if (new File(PM_OBSERVE_FLAG).exists()) hookObserveApis(cl);
+        if (new File(MID_PRESENTATION_FLAG).exists()) hookMidPresentation(cl);
         boolean fullDisplay = new File(FULL_DISPLAY_FLAG).exists();
         XposedBridge.log(TAG + " 全量显示参数接管=" + (fullDisplay ? "开启" : "关闭"));
         if (fullDisplay) hookFullDisplay(cl);
@@ -399,6 +391,110 @@ public class HookEntry implements IXposedHookLoadPackage {
     }
 
     /** P2(收紧)+P3: 只读观测——Location 与 PackageManager 只记录方法名/参数个数/返回类型信息，不打印值、不改返回值、不伪造签名。 */
+    /** 中风险呈现覆盖 + 只读观测：独立 flag 控制，默认关闭；A 覆盖字符串/呈现 getter，B 只观测不 setResult。 */
+    private void midProfileGetter(Class<?> c, final String method, final String key) {
+        try {
+            XposedBridge.hookAllMethods(c, method, new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try {
+                        Object r = p.getResult();
+                        String v = P.get(key);
+                        if (v == null || v.isEmpty()) {
+                            if ("totalStorage".equals(key) || "availableStorage".equals(key))
+                                XposedBridge.log(TAG+" STORAGE_PROFILE_MISSING keep original");
+                            XposedBridge.log(TAG+" MID_OBSERVE "+method+" resultType="+(r==null?"null":r.getClass().getSimpleName())+" argc="+(p.args==null?0:p.args.length)+" noProfile");
+                            return;
+                        }
+                        if (r instanceof Long) p.setResult(Long.parseLong(v));
+                        else if (r instanceof Integer) p.setResult(Integer.parseInt(v));
+                        else if (r instanceof String) p.setResult(v);
+                        else XposedBridge.log(TAG+" MID_OBSERVE "+method+" resultType="+r.getClass().getSimpleName()+" argc="+(p.args==null?0:p.args.length)+" unknownType");
+                    } catch (Throwable ignore) {}
+                }
+            });
+            XposedBridge.log(TAG+" OK: MID getter "+method);
+        } catch (Throwable t) { XposedBridge.log(TAG+" SKIP: MID getter "+method); }
+    }
+
+    private void midObserve(ClassLoader cl, String className, String[] methods) {
+        try {
+            Class<?> c = XposedHelpers.findClass(className, cl);
+            for (final String mn : methods) {
+                try {
+                    XposedBridge.hookAllMethods(c, mn, new XC_MethodHook() {
+                        @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                            try {
+                                Object r = p.getResult();
+                                StringBuilder sb=new StringBuilder(" MID_OBSERVE ").append(mn)
+                                    .append(" argc=").append(p.args==null?0:p.args.length)
+                                    .append(" resultType=").append(r==null?"null":r.getClass().getSimpleName());
+                                if (r instanceof java.util.List) sb.append(" size=").append(((java.util.List)r).size());
+                                XposedBridge.log(TAG+sb.toString());
+                            } catch (Throwable ignore) {}
+                        }
+                    });
+                    XposedBridge.log(TAG+" OK: MID_OBSERVE "+mn);
+                } catch (Throwable t) { XposedBridge.log(TAG+" SKIP: MID_OBSERVE "+mn); }
+            }
+        } catch (Throwable t) { XposedBridge.log(TAG+" SKIP: MID_OBSERVE class "+className); }
+    }
+
+    private void hookMidPresentation(ClassLoader cl) {
+        // A1: WebSettings UA 字符串覆盖（sanitizeUserAgent 只改字符串）
+        try {
+            XposedHelpers.findAndHookMethod("android.webkit.WebSettings", cl, "getUserAgentString", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try {
+                        Object r=p.getResult();
+                        if (r instanceof String) { String clean=sanitizeUserAgent((String)r); if (clean!=null) p.setResult(clean); }
+                    } catch (Throwable ignore) {}
+                }
+            });
+            XposedBridge.log(TAG+" OK: MID WebSettings.getUserAgentString");
+        } catch (Throwable t) { XposedBridge.log(TAG+" SKIP: MID WebSettings.getUserAgentString"); }
+        // A2: DeviceInfo 5 getter（profile 优先，缺值/不可解析透传 + OBSERVE）
+        try {
+            Class<?> c = cl.loadClass("com.netease.mam.agent.performance.common.DeviceInfo");
+            midProfileGetter(c, "getMaxCpuFreq", "cpuMaxFreq");
+            midProfileGetter(c, "getMinCpuFreq", "cpuMinFreq");
+            midProfileGetter(c, "getNumCores", "cpuCores");
+            midProfileGetter(c, "getTotalInnerStorage", "totalStorage");
+            midProfileGetter(c, "getAvailableInnerStorage", "availableStorage");
+        } catch (Throwable t) { XposedBridge.log(TAG+" SKIP: MID DeviceInfo class"); }
+        // B: 只观测，绝不 setResult
+        midObserve(cl, "android.telephony.SubscriptionManager", new String[]{"getActiveSubscriptionInfoList","getActiveSubscriptionInfo"});
+        midObserve(cl, "android.net.ConnectivityManager", new String[]{"getActiveNetworkInfo","getAllNetworkInfo","getNetworkCapabilities"});
+        midObserve(cl, "android.nfc.NfcAdapter", new String[]{"getDefaultAdapter","isEnabled"});
+        // BatteryManager.getIntProperty(int): 记 id，不记值
+        try {
+            Class<?> bm = XposedHelpers.findClass("android.os.BatteryManager", cl);
+            XposedBridge.hookAllMethods(bm, "getIntProperty", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try {
+                        Object r=p.getResult();
+                        int id=(p.args!=null&&p.args.length>0&&p.args[0] instanceof Integer)?(Integer)p.args[0]:-1;
+                        XposedBridge.log(TAG+" MID_OBSERVE getIntProperty id="+id+" argc="+(p.args==null?0:p.args.length)+" resultType="+(r==null?"null":r.getClass().getSimpleName()));
+                    } catch (Throwable ignore) {}
+                }
+            });
+            XposedBridge.log(TAG+" OK: MID_OBSERVE getIntProperty");
+        } catch (Throwable t) { XposedBridge.log(TAG+" SKIP: MID_OBSERVE getIntProperty"); }
+        // PackageManager.getPackageInfo: 记 flags，不碰 firstInstallTime
+        try {
+            Class<?> apm = XposedHelpers.findClass("android.app.ApplicationPackageManager", cl);
+            XposedBridge.hookAllMethods(apm, "getPackageInfo", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try {
+                        Object r=p.getResult();
+                        int flags=(p.args!=null&&p.args.length>1&&p.args[1] instanceof Integer)?(Integer)p.args[1]:-1;
+                        XposedBridge.log(TAG+" MID_OBSERVE getPackageInfo argc="+(p.args==null?0:p.args.length)+" resultType="+(r==null?"null":r.getClass().getSimpleName())+" flags="+flags);
+                    } catch (Throwable ignore) {}
+                }
+            });
+            XposedBridge.log(TAG+" OK: MID_OBSERVE getPackageInfo");
+        } catch (Throwable t) { XposedBridge.log(TAG+" SKIP: MID_OBSERVE getPackageInfo"); }
+    }
+
     private void hookObserveApis(ClassLoader cl) {
         if (!new File("/data/local/tmp/enable_pm_observe").exists()) return;
         // P2: LocationManager.getLastKnownLocation(String) 只读日志，不造坐标
@@ -1427,20 +1523,8 @@ public class HookEntry implements IXposedHookLoadPackage {
         try {
             Class<?> c = cl.loadClass("com.netease.mam.agent.performance.common.DeviceInfo");
             hookReturn(c, "getCpuModelName", P.get("cpuModel"));
-            hookReturn(c, "getMaxCpuFreq", "3200000");
-            hookReturn(c, "getMinCpuFreq", "300000");
-            hookReturn(c, "getNumCores", 8);
-            String ts=P.get("totalStorage"), av=P.get("availableStorage");
-            if(ts!=null&&av!=null){
-                try{
-                    hookReturn(c,"getTotalInnerStorage",Long.parseLong(ts));
-                    hookReturn(c,"getAvailableInnerStorage",Long.parseLong(av));
-                }catch(Throwable ignore){ XposedBridge.log(TAG+" STORAGE_PROFILE_MISSING invalid values, keep hardcoded"); }
-            }else{
-                hookReturn(c, "getTotalInnerStorage", 128L * 1024 * 1024 * 1024L);
-                hookReturn(c, "getAvailableInnerStorage", 64L * 1024 * 1024 * 1024L);
-                XposedBridge.log(TAG+" STORAGE_PROFILE_MISSING keep hardcoded 128GB/64GB");
-            }
+            // getMaxCpuFreq/getMinCpuFreq/getNumCores/getTotalInnerStorage/getAvailableInnerStorage
+            // 已移入 enable_mid_presentation_spoof flag 控制的 hookMidPresentation：profile 优先/缺值透传，默认关闭零风险。
             XposedBridge.log(TAG + " OK: MobSec DeviceInfo getters hooked");
         } catch(Throwable t) { XposedBridge.log(TAG + " SKIP: MobSec DeviceInfo - " + t.getMessage()); }
 

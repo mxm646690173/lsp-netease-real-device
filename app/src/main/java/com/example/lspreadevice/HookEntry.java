@@ -29,6 +29,8 @@ public class HookEntry implements IXposedHookLoadPackage {
     private static final String TARGET_PACKAGE = "com.netease.cloudmusic";
     private static final String PROFILE_PATH = "/data/local/tmp/lsp_device_profile.json";
     private static final String SENSOR_PROFILE_PATH = "/data/local/tmp/lsp_sensor_profile.json";
+    private static final String PULL_PORT_FILE = "/data/local/tmp/lsp_pull_port.txt";
+    private static final String PULLED_FILE = "/data/local/tmp/lsp_device_profile.pulled.json";
     // 反模拟器识别开关：disabled标记不存在=开启(默认)，存在=关闭恢复默认
     private static final String ANTI_EMU_DISABLED_FLAG = "/data/local/tmp/lsp_anti_emulator.disabled";
     // 全量显示参数接管开关：文件存在=启用（网易云读 profile 显示值），不存在=默认关闭零风险
@@ -72,6 +74,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         if (!lpparam.packageName.equals(TARGET_PACKAGE)) return;
         XposedBridge.log(TAG + " 匹配目标包: " + lpparam.packageName);
         loadProfile();
+        startProfilePull();
         loadSensorProfile();
         fixOaidCache();
         fixOaidEverywhere();
@@ -806,6 +809,81 @@ public class HookEntry implements IXposedHookLoadPackage {
                     } catch (Throwable ignore) {}
                 }
             }
+        }
+    }
+
+
+    // ===== P1 LSP 端：后台拉取 profile 到独立 pulled.json（零风险验证链路，不改正式 profile/P/sensor）=====
+    private void startProfilePull() {
+        try {
+            File pf = new File(PULL_PORT_FILE);
+            if (!pf.exists()) return;
+            String raw = new String(Files.readAllBytes(pf.toPath()), StandardCharsets.UTF_8).trim();
+            if (raw.isEmpty()) return;
+            int port = -1;
+            if (raw.matches("\\d+")) {
+                port = Integer.parseInt(raw);
+            } else {
+                try {
+                    JSONObject jo = new JSONObject(raw);
+                    port = jo.optInt("port", -1);
+                } catch (Throwable ignore) {}
+            }
+            if (port < 0) return;
+            final int p = port;
+            Thread t = new Thread(new Runnable() {
+                @Override public void run() { doPull(p); }
+            });
+            t.setDaemon(true);
+            t.start();
+        } catch (Throwable t) {
+            try { XposedBridge.log(TAG + " PULL_FAIL " + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage())); } catch (Throwable ignore) {}
+        }
+    }
+
+    private void doPull(final int port) {
+        java.net.HttpURLConnection conn = null;
+        try {
+            int idx = (port >= 18080 && port < 18130) ? (port - 18080) : -1;
+            if (idx < 0) { XposedBridge.log(TAG + " PULL_FAIL code=idx:" + port); return; }
+            java.net.URL url = new java.net.URL("http://127.0.0.1:" + port + "/profile?instance=" + idx);
+            conn = (java.net.HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(2000);
+            conn.setReadTimeout(3000);
+            conn.setRequestMethod("GET");
+            conn.setInstanceFollowRedirects(false);
+            int code = conn.getResponseCode();
+            if (code != 200) { XposedBridge.log(TAG + " PULL_FAIL code=" + code); return; }
+            java.io.InputStream in = conn.getInputStream();
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n, total = 0;
+            final int LIMIT = 2 * 1024 * 1024;
+            while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (total > LIMIT) {
+                    XposedBridge.log(TAG + " PULL_FAIL body>2MB, drop");
+                    in.close();
+                    return;
+                }
+                bos.write(buf, 0, n);
+            }
+            in.close();
+            byte[] body = bos.toByteArray();
+            int len = body.length;
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(body);
+            StringBuilder hs = new StringBuilder();
+            for (int i = 0; i < 3; i++) hs.append(String.format("%02x", digest[i] & 0xff));
+            String hash6 = hs.toString();
+            File tmp = new File(PULLED_FILE + ".tmp");
+            Files.write(tmp.toPath(), body);
+            File dst = new File(PULLED_FILE);
+            if (!tmp.renameTo(dst)) { XposedBridge.log(TAG + " PULL_FAIL rename"); return; }
+            XposedBridge.log(TAG + " PULL_OK idx=" + idx + " len=" + len + " hash6=" + hash6);
+        } catch (Throwable t) {
+            try { XposedBridge.log(TAG + " PULL_FAIL " + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage())); } catch (Throwable ignore) {}
+        } finally {
+            if (conn != null) { try { conn.disconnect(); } catch (Throwable ignore) {} }
         }
     }
 

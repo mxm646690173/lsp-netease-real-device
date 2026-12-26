@@ -44,6 +44,8 @@ public class HookEntry implements IXposedHookLoadPackage {
         "X-APM-User","X-APM-UserConfigVer","X-APM-ProductKey","X-APM-PdtConfigVer","X-MUSIC-LOC-SITE",
         "cm_no_encrypt_native_tag_20220105"};
     private static final java.util.concurrent.ConcurrentHashMap<String, Long> HASH_PROBE_AT = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Set<Class<?>> HOOKED_WEB_SETTINGS_CLASSES =
+            Collections.newSetFromMap(new ConcurrentHashMap<Class<?>, Boolean>());
 
     private static final String[] SU_PATHS = {
             "/sbin/su", "/system/bin/su", "/system/xbin/su", "/system/bin/failsafe/su",
@@ -469,18 +471,24 @@ public class HookEntry implements IXposedHookLoadPackage {
     }
 
     private void hookMidPresentation(ClassLoader cl) {
-        // A1: WebSettings UA 字符串覆盖（sanitizeUserAgent 只改字符串）
+        // A1: WebSettings 是抽象类，Xposed 不能直接 hook。改在 WebView.getSettings() 返回后对其具体实现类
+        // （如 com.android.webview.chromium.ContentSettingsAdapter）动态安装 UA 字符串覆盖。
         try {
-            XposedHelpers.findAndHookMethod("android.webkit.WebSettings", cl, "getUserAgentString", new XC_MethodHook() {
+            XposedBridge.hookAllMethods(android.webkit.WebView.class, "getSettings", new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
                     try {
-                        Object r=p.getResult();
-                        if (r instanceof String) { String clean=sanitizeUserAgent((String)r); if (clean!=null) p.setResult(clean); }
-                    } catch (Throwable ignore) {}
+                        Object settings=p.getResult();
+                        if(settings==null)return;
+                        Class<?> impl=settings.getClass();
+                        if(HOOKED_WEB_SETTINGS_CLASSES.add(impl)){
+                            XposedBridge.hookAllMethods(impl,"getUserAgentString",webSettingsUaHook());
+                            XposedBridge.log(TAG+" OK: MID WebSettings.getUserAgentString (impl="+impl.getName()+")");
+                        }
+                    } catch(Throwable ignore){}
                 }
             });
-            XposedBridge.log(TAG+" OK: MID WebSettings.getUserAgentString");
-        } catch (Throwable t) { XposedBridge.log(TAG+" SKIP: MID WebSettings.getUserAgentString"); }
+            XposedBridge.log(TAG+" OK: MID WebView.getSettings -> concrete UA hook installed");
+        } catch (Throwable t) { XposedBridge.log(TAG+" SKIP: MID WebSettings.getUserAgentString - "+t.getMessage()); }
         // A2: DeviceInfo 5 getter（profile 优先，缺值/不可解析透传 + OBSERVE）
         try {
             Class<?> c = cl.loadClass("com.netease.mam.agent.performance.common.DeviceInfo");
@@ -490,6 +498,8 @@ public class HookEntry implements IXposedHookLoadPackage {
             midProfileGetter(c, "getTotalInnerStorage", "totalStorage");
             midProfileGetter(c, "getAvailableInnerStorage", "availableStorage");
         } catch (Throwable t) { XposedBridge.log(TAG+" SKIP: MID DeviceInfo class"); }
+        // B 组是高频诊断日志，仅在显式开启旧观测开关时注册，常开模式保持低开销。
+        if(!new File(MID_PRESENTATION_FLAG).exists())return;
         // B: 只观测，绝不 setResult
         midObserve(cl, "android.telephony.SubscriptionManager", new String[]{"getActiveSubscriptionInfoList","getActiveSubscriptionInfo"});
         midObserve(cl, "android.net.ConnectivityManager", new String[]{"getActiveNetworkInfo","getAllNetworkInfo","getNetworkCapabilities"});
@@ -2043,10 +2053,11 @@ public class HookEntry implements IXposedHookLoadPackage {
             Class<?> osCls=XposedHelpers.findClass("android.system.Os",cl);
             final int scOnln=android.system.OsConstants._SC_NPROCESSORS_ONLN;
             final int scConf=android.system.OsConstants._SC_NPROCESSORS_CONF;
-            XposedHelpers.findAndHookMethod(osCls,"sysconf",long.class,new XC_MethodHook(){
+            XposedBridge.hookAllMethods(osCls,"sysconf",new XC_MethodHook(){
                 @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
                     try{
-                        long name=(Long)p.args[0];
+                        if(p.args==null||p.args.length<1||!(p.args[0] instanceof Number))return;
+                        long name=((Number)p.args[0]).longValue();
                         if(name==scOnln||name==scConf)p.setResult((long)parseIntSafe(cpuCoresValue(),8));
                     }catch(Throwable ignore){}
                 }
@@ -2105,6 +2116,20 @@ public class HookEntry implements IXposedHookLoadPackage {
             });
             XposedBridge.log(TAG+" OK: GLES20.glGetString GPU=profile");
         }catch(Throwable t){XposedBridge.log(TAG+" SKIP: GLES20.glGetString - "+t.getMessage());}
+    }
+
+    private XC_MethodHook webSettingsUaHook(){
+        return new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                try{
+                    Object r=p.getResult();
+                    if(r instanceof String){
+                        String clean=sanitizeUserAgent((String)r);
+                        if(clean!=null)p.setResult(clean);
+                    }
+                }catch(Throwable ignore){}
+            }
+        };
     }
 
     /**

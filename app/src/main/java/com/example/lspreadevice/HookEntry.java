@@ -99,10 +99,10 @@ public class HookEntry implements IXposedHookLoadPackage {
         safeHook(tm,"getSimState",parseIntSafe(P.get("simState"),5));
         safeHook(tm,"getPhoneType",parseIntSafe(P.get("phoneType"),2));
         safeHook(tm,"getPhoneCount",1);
-        safeHookHook(tm,"getActiveModemCount",null,new XC_MethodHook(){
+        safeHookHook("android.telephony.TelephonyManager","getActiveModemCount",null,new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable { p.setResult(1); }
         });
-        safeHookHook(tm,"getSupportedModemCount",null,new XC_MethodHook(){
+        safeHookHook("android.telephony.TelephonyManager","getSupportedModemCount",null,new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable { p.setResult(1); }
         });
         // Android 10+ 多卡重载（slot 0 = 唯一卡槽）。只覆盖 no-arg 会漏掉 getImei(0)/getDeviceId(0) 等取值路径。

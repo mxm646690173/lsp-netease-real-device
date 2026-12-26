@@ -94,11 +94,37 @@ public class HookEntry implements IXposedHookLoadPackage {
         safeHook(tm,"getSimOperator",P.get("operator"));
         safeHook(tm,"getSimOperatorName",P.get("operatorName"));
         safeHook(tm,"getSimCountryIso",P.get("countryIso"));
-        if(isPhoneIdentitySpoofEnabled()){
-            safeHook(tm,"getSimState",parseIntSafe(P.get("simState"),5));
-            safeHook(tm,"getPhoneType",parseIntSafe(P.get("phoneType"),2));
-            safeHook(tm,"getPhoneCount",1);
-        }
+        // 身份参数始终来自推送 profile：关闭「屏蔽本地模拟器识别」只影响模拟器探测/UI 形态，
+        // 不能把 SIM/PhoneType 等指纹退回模拟器真实值。
+        safeHook(tm,"getSimState",parseIntSafe(P.get("simState"),5));
+        safeHook(tm,"getPhoneType",parseIntSafe(P.get("phoneType"),2));
+        safeHook(tm,"getPhoneCount",1);
+        safeHookHook(tm,"getActiveModemCount",null,new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable { p.setResult(1); }
+        });
+        safeHookHook(tm,"getSupportedModemCount",null,new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable { p.setResult(1); }
+        });
+        // Android 10+ 多卡重载（slot 0 = 唯一卡槽）。只覆盖 no-arg 会漏掉 getImei(0)/getDeviceId(0) 等取值路径。
+        hookTelephonySlot(tm,"getDeviceId",P.get("imei"));
+        hookTelephonySlot(tm,"getImei",P.get("imei"));
+        hookTelephonySlot(tm,"getMeid",P.get("imei"));
+        hookTelephonySlot(tm,"getSubscriberId",P.get("imsi"));
+        hookTelephonySlot(tm,"getSimSerialNumber",P.get("simSerial"));
+        hookTelephonySlot(tm,"getLine1Number",P.get("phoneNumber"));
+        hookTelephonySlot(tm,"getVoiceMailNumber",P.get("phoneNumber"));
+        hookTelephonySlot(tm,"getDeviceSoftwareVersion","1");
+        hookTelephonySlot(tm,"getSimOperator",P.get("operator"));
+        hookTelephonySlot(tm,"getSimOperatorName",P.get("operatorName"));
+        hookTelephonySlot(tm,"getSimCountryIso",P.get("countryIso"));
+        hookTelephonySlot(tm,"getSimState",String.valueOf(parseIntSafe(P.get("simState"),5)));
+        // 数据网络/语音网络类型：模拟器经常返回 UNKNOWN(0)，真机旗舰至少是 LTE(13)。
+        final int networkType=parseIntSafe(P.get("networkType"),13);
+        safeHook(tm,"getNetworkType",networkType);
+        safeHook(tm,"getDataNetworkType",networkType);
+        safeHook(tm,"getVoiceNetworkType",parseIntSafe(P.get("voiceNetworkType"),networkType));
+        safeHook(tm,"getDataState",2);   // TelephonyManager.DATA_CONNECTED
+        safeHook(tm,"getCallState",0);   // TelephonyManager.CALL_STATE_IDLE
         safeHook(tm,"getDeviceSoftwareVersion","1");
         // 补多卡/ICC 身份 getter：方法可能存在性差异，逐个 try-catch，不影响其它 hook
         try { safeHook(tm,"getIccid",P.get("iccid")); } catch(Throwable ignore){}
@@ -122,25 +148,48 @@ public class HookEntry implements IXposedHookLoadPackage {
             }catch(Throwable ignore){ XposedBridge.log(TAG+" SKIP: TEL_OBSERVE "+mn); }
         }
 
-        safeSetStatic(Build.class,"MODEL",P.get("model"));
-        safeSetStatic(Build.class,"BRAND",P.get("brand"));
-        safeSetStatic(Build.class,"DEVICE",P.get("device"));
-        safeSetStatic(Build.class,"PRODUCT",P.get("product"));
-        safeSetStatic(Build.class,"BOARD",P.get("board"));
-        safeSetStatic(Build.class,"HARDWARE",P.get("hardware"));
-        safeSetStatic(Build.class,"BOOTLOADER",P.get("bootloader"));
-        safeSetStatic(Build.class,"FINGERPRINT",P.get("fingerprint"));
-        safeSetStatic(Build.class,"SERIAL",P.get("serial"));
-        safeSetStatic(Build.class,"ID",P.get("buildId"));
-        if(P.get("incremental")!=null&&!P.get("incremental").isEmpty())safeSetStatic(android.os.Build.VERSION.class,"INCREMENTAL",P.get("incremental"));
-        safeSetStatic(Build.class,"DISPLAY",P.get("buildId"));
+        safeSetStatic(Build.class,"MODEL",identityOr("model",""));
+        safeSetStatic(Build.class,"BRAND",identityOr("brand",""));
+        safeSetStatic(Build.class,"DEVICE",identityOr("device",""));
+        safeSetStatic(Build.class,"PRODUCT",identityOr("product",""));
+        safeSetStatic(Build.class,"BOARD",identityOr("board",""));
+        safeSetStatic(Build.class,"HARDWARE",identityOr("hardware",""));
+        safeSetStatic(Build.class,"BOOTLOADER",identityOr("bootloader","unknown"));
+        safeSetStatic(Build.class,"FINGERPRINT",identityOr("fingerprint",""));
+        safeSetStatic(Build.class,"SERIAL",identityOr("serial",""));
+        safeSetStatic(Build.class,"ID",identityOr("buildId",""));
+        safeSetStatic(Build.class,"DISPLAY",identityOr("buildId",""));
         safeSetStatic(Build.class,"TYPE","user");
         safeSetStatic(Build.class,"TAGS","release-keys");
-        safeSetStatic(Build.class,"USER","android-build");
-        safeSetStatic(Build.class,"HOST","android-build");
-        safeSetStatic(Build.class,"MANUFACTURER",P.get("brand"));
-        safeSetStatic(Build.class,"CPU_ABI","arm64-v8a");
-        safeSetStatic(Build.class,"CPU_ABI2","armeabi-v7a");
+        safeSetStatic(Build.class,"USER",buildUserValue());
+        safeSetStatic(Build.class,"HOST",buildHostValue());
+        safeSetStatic(Build.class,"MANUFACTURER",identityOr("brand",""));
+        safeSetStatic(Build.class,"RADIO",identityOr("baseband",""));
+        safeSetStatic(Build.class,"CHARACTERISTICS",characteristicsValue());
+        // Build.SOC_*（API31+）/分区 SKU：模拟器多为空或 ranch u/AOSP，统一由 profile 派生。
+        safeSetStatic(Build.class,"SOC_MODEL",socModelValue());
+        safeSetStatic(Build.class,"SOC_MANUFACTURER",socManufacturerValue());
+        safeSetStatic(Build.class,"SKU",identityOr("sku","unknown"));
+        safeSetStatic(Build.class,"ODM_SKU",identityOr("odmSku","unknown"));
+        String abi=identityOr("cpuAbi","arm64-v8a");
+        safeSetStatic(Build.class,"CPU_ABI",abi);
+        String abi2="armeabi-v7a";
+        if("armeabi-v7a".equals(abi))abi2="armeabi";
+        safeSetStatic(Build.class,"CPU_ABI2",abi2);
+        // SUPPORTED_ABIS/SUPPORTED_32_BIT_ABIS/SUPPORTED_64_BIT_ABIS 是 String[]，旧代码只改 CPU_ABI 会留下 x86 列表。
+        safeSetStatic(Build.class,"SUPPORTED_ABIS",abiArray(identityOr("cpuAbiList",abi+",armeabi-v7a,armeabi")));
+        safeSetStatic(Build.class,"SUPPORTED_32_BIT_ABIS",abiArray("armeabi-v7a,armeabi"));
+        safeSetStatic(Build.class,"SUPPORTED_64_BIT_ABIS",abiArray("arm64-v8a"));
+        if(P.get("incremental")!=null&&!P.get("incremental").isEmpty())safeSetStatic(android.os.Build.VERSION.class,"INCREMENTAL",P.get("incremental"));
+        safeSetStatic(android.os.Build.VERSION.class,"RELEASE",identityOr("release",""));
+        safeSetStatic(android.os.Build.VERSION.class,"RELEASE_OR_CODENAME",identityOr("release",""));
+        safeSetStatic(android.os.Build.VERSION.class,"RELEASE_OR_PREVIEW_DISPLAY",identityOr("release",""));
+        safeSetStatic(android.os.Build.VERSION.class,"CODENAME","REL");
+        safeSetStatic(android.os.Build.VERSION.class,"SECURITY_PATCH",securityPatchValue());
+        safeSetStatic(android.os.Build.VERSION.class,"PREVIEW_SDK_INT",0);
+        // Build.getRadioVersion()/getSerial() 在部分版本直接读系统属性，静态字段之外再挂 getter。
+        hookStaticReturn(Build.class,"getRadioVersion",identityOr("baseband",""));
+        hookStaticReturn(Build.class,"getSerial",identityOr("serial",""));
 
         safeHookHook("android.provider.Settings$Secure","getString",null,new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
@@ -150,85 +199,46 @@ public class HookEntry implements IXposedHookLoadPackage {
             }
         }, android.content.ContentResolver.class, String.class);
 
-        safeHook(WifiInfo.class,"getMacAddress",P.get("macWifi"));
-        safeHook(WifiInfo.class,"getBSSID",P.get("macWifi"));
-        safeHook(WifiInfo.class,"getSSID","<unknown ssid>");
-        safeHook(BluetoothAdapter.class,"getAddress",P.get("macBt"));
-        safeHook(BluetoothAdapter.class,"getName","Android");
-        safeHook(BluetoothDevice.class,"getAddress",P.get("macBt"));
+        safeHook(WifiInfo.class,"getMacAddress",identityOr("macWifi",""));
+        // BSSID 是路由器 MAC，不能与设备自身 macWifi 相同（旧实现两者同值，属于可关联的假指纹）。
+        safeHook(WifiInfo.class,"getBSSID",identityOr("bssid",identityOr("macWifi","")));
+        String ssidRaw=P.get("wifiSsid");
+        safeHook(WifiInfo.class,"getSSID",(ssidRaw==null||ssidRaw.isEmpty())?"<unknown ssid>":("\""+ssidRaw+"\""));
+        safeHook(WifiInfo.class,"getLinkSpeed",parseIntSafe(P.get("linkSpeed"),866));
+        safeHook(WifiInfo.class,"getFrequency",parseIntSafe(P.get("wifiFrequency"),5180));
+        safeHook(WifiInfo.class,"getRssi",parseIntSafe(P.get("wifiRssi"),-47));
+        safeHook(BluetoothAdapter.class,"getAddress",identityOr("macBt",""));
+        safeHook(BluetoothAdapter.class,"getName",identityOr("bluetoothName",identityOr("model","Android")));
+        safeHook(BluetoothDevice.class,"getAddress",identityOr("macBt",""));
 
         safeHook(java.net.NetworkInterface.class,"getHardwareAddress",new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                try{
+                    Object self=p.thisObject;
+                    if(self!=null){
+                        String name=((java.net.NetworkInterface)self).getName();
+                        if("lo".equals(name)){p.setResult(null);return;}
+                    }
+                }catch(Throwable ignore){}
                 String mac=P.get("macWifi"); String[] a=mac.split(":"); byte[] b=new byte[6];
                 for(int i=0;i<6&&i<a.length;i++) b[i]=(byte)Integer.parseInt(a[i],16);
                 p.setResult(b);
             }
         });
 
+        // SystemProperties 一参/两参 get 无条件安装：全部读路径统一映射 profile，不受 antiEmu 门控。
         safeHookHook("android.os.SystemProperties","get",cl,new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
-                String k=(String)p.args[0]; if(k==null)return;
-                if("ro.debuggable".equals(k))p.setResult("0");
-                else if("ro.secure".equals(k))p.setResult("1");
-                else if("ro.build.type".equals(k))p.setResult("user");
-                else if("ro.build.tags".equals(k))p.setResult("release-keys");
-                else if("ro.build.fingerprint".equals(k))p.setResult(P.get("fingerprint"));
-                else if("ro.product.model".equals(k))p.setResult(P.get("model"));
-                else if("ro.product.marketname".equals(k))p.setResult(P.get("marketname"));
-                else if("ro.product.brand".equals(k))p.setResult(P.get("brand"));
-                else if("ro.product.device".equals(k))p.setResult(P.get("device"));
-                else if("ro.product.board".equals(k))p.setResult(P.get("board"));
-                else if("ro.product.hardware".equals(k))p.setResult(P.get("hardware"));
-                else if("ro.build.version.release".equals(k))p.setResult(P.get("release"));
-                else if("ro.build.characteristics".equals(k))p.setResult(characteristicsValue());
-                else if("ro.boot.qemu".equals(k))p.setResult("0");
-                else if("ro.kernel.qemu".equals(k))p.setResult("0");
-                else if("ro.board.platform".equals(k))p.setResult(P.get("cpuModel"));
-                else if("ro.product.cpu.abi".equals(k))p.setResult("arm64-v8a");
-                else if("ro.product.cpu.abilist".equals(k))p.setResult("arm64-v8a,armeabi-v7a,armeabi");
-                else if("ro.product.cpu.abi64".equals(k))p.setResult("arm64-v8a");
-                else if("ro.product.cpu.abilist64".equals(k))p.setResult("arm64-v8a");
-                else if("ro.product.cpu.abilist32".equals(k))p.setResult("armeabi-v7a,armeabi");
-                else if(k.startsWith("ro.odm.product.cpu.abi")||k.startsWith("ro.system.product.cpu.abi")||k.startsWith("ro.vendor.product.cpu.abi"))p.setResult("arm64-v8a,armeabi-v7a,armeabi");
-                else if("ro.product.name".equals(k))p.setResult(P.get("device"));
-                else if("ro.product.manufacturer".equals(k)||"ro.product.vendor.manufacturer".equals(k))p.setResult(P.get("brand"));
-                else if("ro.boot.hardware".equals(k))p.setResult(P.get("hardware"));
-                else if("ro.boot.platform_name".equals(k))p.setResult(P.get("cpuModel"));
-                else if(k.startsWith("ro.kernel.qemu"))p.setResult("0");
+                if(p.args==null||p.args.length<1||!(p.args[0] instanceof String))return;
+                String v=systemPropertyValue((String)p.args[0]);
+                if(v!=null)p.setResult(v);
             }
         }, String.class);
-
-        // 两参 get(key,default) 无条件安装：镜像一参 ABI 映射，不受 antiEmu 门控，避免关闭态暴露 raw x86_64。
         safeHookHook("android.os.SystemProperties","get",cl,new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
-                String k=(String)p.args[0]; if(k==null)return;
-                if("ro.debuggable".equals(k))p.setResult("0");
-                else if("ro.secure".equals(k))p.setResult("1");
-                else if("ro.build.type".equals(k))p.setResult("user");
-                else if("ro.build.tags".equals(k))p.setResult("release-keys");
-                else if("ro.build.fingerprint".equals(k))p.setResult(P.get("fingerprint"));
-                else if("ro.product.model".equals(k))p.setResult(P.get("model"));
-                else if("ro.product.marketname".equals(k))p.setResult(P.get("marketname"));
-                else if("ro.product.brand".equals(k))p.setResult(P.get("brand"));
-                else if("ro.product.device".equals(k))p.setResult(P.get("device"));
-                else if("ro.product.board".equals(k))p.setResult(P.get("board"));
-                else if("ro.product.hardware".equals(k))p.setResult(P.get("hardware"));
-                else if("ro.build.version.release".equals(k))p.setResult(P.get("release"));
-                else if("ro.build.characteristics".equals(k))p.setResult(characteristicsValue());
-                else if("ro.boot.qemu".equals(k))p.setResult("0");
-                else if("ro.kernel.qemu".equals(k))p.setResult("0");
-                else if("ro.board.platform".equals(k))p.setResult(P.get("cpuModel"));
-                else if("ro.product.cpu.abi".equals(k))p.setResult("arm64-v8a");
-                else if("ro.product.cpu.abilist".equals(k))p.setResult("arm64-v8a,armeabi-v7a,armeabi");
-                else if("ro.product.cpu.abi64".equals(k))p.setResult("arm64-v8a");
-                else if("ro.product.cpu.abilist64".equals(k))p.setResult("arm64-v8a");
-                else if("ro.product.cpu.abilist32".equals(k))p.setResult("armeabi-v7a,armeabi");
-                else if(k.startsWith("ro.odm.product.cpu.abi")||k.startsWith("ro.system.product.cpu.abi")||k.startsWith("ro.vendor.product.cpu.abi"))p.setResult("arm64-v8a,armeabi-v7a,armeabi");
-                else if("ro.product.name".equals(k))p.setResult(P.get("device"));
-                else if("ro.product.manufacturer".equals(k)||"ro.product.vendor.manufacturer".equals(k))p.setResult(P.get("brand"));
-                else if("ro.boot.hardware".equals(k))p.setResult(P.get("hardware"));
-                else if("ro.boot.platform_name".equals(k))p.setResult(P.get("cpuModel"));
-                else if(k.startsWith("ro.kernel.qemu"))p.setResult("0");
+                if(p.args==null||p.args.length<1||!(p.args[0] instanceof String))return;
+                String v=systemPropertyValue((String)p.args[0]);
+                if(v!=null)p.setResult(v);
             }
         }, String.class, String.class);
 
@@ -236,10 +246,7 @@ public class HookEntry implements IXposedHookLoadPackage {
         // 显示上报仍由 sanitize 中 width/height/density 的 replaceNum 字符串替换负责；DISPLAY_PROBE 只读日志保留。
 
         try{ XposedBridge.log(TAG+" TEL_OBSERVE cellProfile mccLen="+(P.get("cellMcc")==null?0:P.get("cellMcc").length())+" mncLen="+(P.get("cellMnc")==null?0:P.get("cellMnc").length())+" lacLen="+(P.get("cellLac")==null?0:P.get("cellLac").length())+" cidLen="+(P.get("cellCid")==null?0:P.get("cellCid").length())); }catch(Throwable ignore){}
-        safeHook(tm,"getAllCellInfo",java.util.Collections.emptyList());
-        safeHook(tm,"getCellLocation",new XC_MethodHook(){
-            @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable { p.setResult(null); }
-        });
+        hookTelephonyCells(cl);
 
         hookOaid(cl);
         hookJni(cl);
@@ -250,7 +257,8 @@ public class HookEntry implements IXposedHookLoadPackage {
         hookOkHttpFields(cl);
         hookHideSuPaths(cl);
         if (new File(PM_OBSERVE_FLAG).exists()) hookObserveApis(cl);
-        if (new File(MID_PRESENTATION_FLAG).exists()) hookMidPresentation(cl);
+        // 呈现/性能 getter 是无布局副作用的只读指纹：默认常开；enable_mid_presentation_spoof 仅保留旧开关兼容。
+        hookMidPresentation(cl);
         boolean fullDisplay = new File(FULL_DISPLAY_FLAG).exists();
         XposedBridge.log(TAG + " 全量显示参数接管=" + (fullDisplay ? "开启" : "关闭"));
         if (fullDisplay) hookFullDisplay(cl);
@@ -259,9 +267,14 @@ public class HookEntry implements IXposedHookLoadPackage {
         if (antiEmu) {
             hookEmulatorCheck(cl);
             hookExtraEmulatorChecks(cl);
+            hookAntiDetectionExtras(cl);
         }
         hookOnePass(cl);
         hookMobsecDeviceSources(cl);
+        hookJavaRuntimeFingerprint(cl);
+        hookGraphicsFingerprint(cl);
+        hookMemoryFingerprint(cl);
+        hookUiTabletClassification(cl);
         hookRuntime(cl);
         hookSensorManager(cl);
 
@@ -407,6 +420,14 @@ public class HookEntry implements IXposedHookLoadPackage {
                     try {
                         Object r = p.getResult();
                         String v = P.get(key);
+                        // 旧档案没有 CPU/存储派生字段时，从同一 profile 的机型规格补齐，绝不回落模拟器真实值。
+                        if (v == null || v.isEmpty()) {
+                            if ("cpuCores".equals(key)) v = cpuCoresValue();
+                            else if ("cpuMaxFreq".equals(key)) v = cpuMaxFreqValue();
+                            else if ("cpuMinFreq".equals(key)) v = cpuMinFreqValue();
+                            else if ("totalStorage".equals(key)) v = totalStorageValue();
+                            else if ("availableStorage".equals(key)) v = availableStorageValue();
+                        }
                         if (v == null || v.isEmpty()) {
                             if ("totalStorage".equals(key) || "availableStorage".equals(key))
                                 XposedBridge.log(TAG+" STORAGE_PROFILE_MISSING keep original");
@@ -1216,20 +1237,22 @@ public class HookEntry implements IXposedHookLoadPackage {
     /** 把 Aegis initializeEngine 的 UA 里真实机型/BuildID/Android版本替换为 profile 值 */
     private String sanitizeUserAgent(String s) {
         if(s==null)return s;
-        String modelTmp=P.get("model");
-        String model=(modelTmp!=null?modelTmp:"").replaceAll("[\\r\\n]+",""), buildId=P.get("buildId"), release=P.get("release");
-        if(buildId!=null) buildId=buildId.replaceAll("[\\r\\n]+","");
-        if(release!=null) release=release.replaceAll("[\\r\\n]+","");
-        if(model!=null) model=model.replaceAll("[\\r\\n]+","");
-        if(model==null||buildId==null||!s.contains("Build/"))return s;
+        String model=identityOr("model","").replaceAll("[\\r\\n]+","");
+        String buildId=identityOr("buildId","").replaceAll("[\\r\\n]+","");
+        String release=identityOr("release","12").replaceAll("[\\r\\n]+","");
+        if(model.isEmpty()||buildId.isEmpty()||!s.contains("Build/"))return s;
         try {
-            java.util.regex.Pattern p=java.util.regex.Pattern.compile("\\(Linux; U; Android [^;]+; [^;]+ Build/[^)]+\\)");
+            // 现代 WebView/Chrome UA 可能没有 "U; "，也可能以 "; wv)" 结尾或是 "Android 10; K" 简化串。
+            java.util.regex.Pattern p=java.util.regex.Pattern.compile("\\(Linux;(?: U;)? Android [^;()]+; [^;()]+(?: Build/[^;()]+)?(?:; wv)?\\)");
             java.util.regex.Matcher m=p.matcher(s);
-            if(m.find()){
-                String rel=release!=null?release:"12";
-                String repl="(Linux; U; Android "+rel+"; "+model+" Build/"+buildId+")";
-                s=s.substring(0,m.start())+repl+s.substring(m.end());
+            StringBuffer sb=new StringBuffer();
+            while(m.find()){
+                boolean wv=m.group().contains("; wv");
+                String repl="(Linux; U; Android "+release+"; "+model+" Build/"+buildId+(wv?"; wv":"")+")";
+                m.appendReplacement(sb,java.util.regex.Matcher.quoteReplacement(repl));
             }
+            m.appendTail(sb);
+            s=sb.toString();
         }catch(Throwable ignore){}
         return s;
     }
@@ -1690,6 +1713,489 @@ public class HookEntry implements IXposedHookLoadPackage {
                 if(p.args[0] instanceof String){String c=(String)p.args[0];if(c.contains("su")||c.contains("magisk"))p.setResult(null);}
             }
         },String.class);
+    }
+
+    // =====================================================================================
+    // 指纹覆盖扩展（2026-12-27）：所有派生值只由推送 profile 决定，不改变用户/应用身份。
+    // =====================================================================================
+    private String identityOr(String k,String def){
+        String v=P.get(k);
+        if(v!=null&&!v.isEmpty()&&!"null".equals(v))return v;
+        if("marketname".equals(k)){
+            v=P.get("model"); if(v!=null&&!v.isEmpty())return v;
+        }
+        if("bootloader".equals(k))return "unknown";
+        return def;
+    }
+
+    private long parseLongSafe(String v,long def){try{return Long.parseLong(v);}catch(Throwable t){return def;}}
+
+    private String[] abiArray(String list){
+        if(list==null||list.trim().isEmpty())return new String[]{"arm64-v8a"};
+        String[] raw=list.split(",");
+        java.util.ArrayList<String> out=new java.util.ArrayList<>();
+        for(String s:raw){s=s.trim();if(!s.isEmpty())out.add(s);}
+        return out.toArray(new String[0]);
+    }
+
+    private String buildUserValue(){return identityOr("buildUser","android-build");}
+    private String buildHostValue(){return identityOr("buildHost","android-build");}
+
+    private String securityPatchValue(){
+        String v=identityOr("securityPatch",""); if(!v.isEmpty())return v;
+        String rel=identityOr("release","");
+        if(rel.startsWith("16"))return "2026-09-01";
+        if(rel.startsWith("15"))return "2025-09-01";
+        if(rel.startsWith("14"))return "2024-09-01";
+        if(rel.startsWith("13"))return "2023-09-01";
+        if(rel.startsWith("12"))return "2022-09-01";
+        return "2025-09-01";
+    }
+
+    private String firstApiLevelValue(){
+        String v=identityOr("firstApiLevel",""); if(!v.isEmpty())return v;
+        String sdk=identityOr("sdkInt",""); if(!sdk.isEmpty())return sdk;
+        return "35";
+    }
+
+    private String sdkIntValue(){return identityOr("sdkInt","34");}
+
+    private String socModelValue(){
+        String v=identityOr("socModel",""); if(!v.isEmpty())return v;
+        String bb=identityOr("baseband",""); if(!bb.isEmpty())return bb;
+        String cm=identityOr("cpuModel",""); return cm.toUpperCase(java.util.Locale.ROOT);
+    }
+
+    private String socManufacturerValue(){
+        String v=identityOr("socManufacturer",""); if(!v.isEmpty())return v;
+        String ct=identityOr("cpuType","").toLowerCase(java.util.Locale.ROOT);
+        String brand=identityOr("brand","").toLowerCase(java.util.Locale.ROOT);
+        if(ct.contains("mtk")||ct.contains("mediatek"))return "MediaTek";
+        if(ct.contains("kirin")||ct.contains("hisilicon")||brand.contains("huawei")||brand.contains("honor"))return "HiSilicon";
+        if(ct.contains("tensor")||brand.contains("google"))return "Google";
+        if(ct.contains("exynos"))return "Samsung";
+        if(ct.contains("qcom")||ct.contains("snapdragon"))return "Qualcomm";
+        return "Qualcomm";
+    }
+
+    private String cpuModelKey(){return identityOr("cpuModel","").toLowerCase(java.util.Locale.ROOT);}
+
+    private String cpuCoresValue(){
+        String v=identityOr("cpuCores",""); if(!v.isEmpty())return v;
+        return "8";
+    }
+
+    private String cpuMaxFreqValue(){
+        String v=identityOr("cpuMaxFreq",""); if(!v.isEmpty())return v;
+        String c=cpuModelKey();
+        if(c.equals("sm8850")||c.equals("sm8750")||c.equals("sm8735")||c.equals("mt9500"))return "4320000000";
+        if(c.equals("sm8650"))return "4200000000";
+        if(c.equals("mt6989"))return "3700000000";
+        if(c.equals("tensor_g4"))return "3100000000";
+        if(c.equals("kirin9020"))return "3200000000";
+        if(c.equals("kirin9010"))return "2300000000";
+        if(c.startsWith("kirin9000"))return "2480000000";
+        return "3200000000";
+    }
+
+    private String cpuMinFreqValue(){return identityOr("cpuMinFreq","300000000");}
+
+    private String totalStorageValue(){
+        String v=identityOr("totalStorage",""); if(!v.isEmpty())return v;
+        return "274877906944"; // 256 GiB
+    }
+
+    private String availableStorageValue(){
+        String v=identityOr("availableStorage",""); if(!v.isEmpty())return v;
+        long total=parseLongSafe(totalStorageValue(),274877906944L);
+        return String.valueOf(total*70L/100L);
+    }
+
+    private String totalRamValue(){
+        String v=identityOr("totalRam",""); if(!v.isEmpty())return v;
+        return "12884901888"; // 12 GiB
+    }
+
+    private String availableRamValue(){
+        String v=identityOr("availableRam",""); if(!v.isEmpty())return v;
+        long total=parseLongSafe(totalRamValue(),12884901888L);
+        return String.valueOf(total*58L/100L);
+    }
+
+    private String gpuRendererValue(){
+        String v=identityOr("gpuRenderer",""); if(!v.isEmpty())return v;
+        String c=cpuModelKey();
+        if(c.equals("sm8750"))return "Adreno (TM) 830";
+        if(c.equals("sm8850"))return "Adreno (TM) 840";
+        if(c.equals("sm8735"))return "Adreno (TM) 825";
+        if(c.equals("sm8650"))return "Adreno (TM) 750";
+        if(c.equals("tensor_g4"))return "Mali-G715-Immortalis MC11";
+        if(c.equals("mt6989")||c.equals("mt9500"))return "Mali-G925-Immortalis MC12";
+        if(c.equals("kirin9020"))return "Maleoon 920";
+        if(c.equals("kirin9010")||c.startsWith("kirin9000"))return "Maleoon 910";
+        return "Adreno (TM) 830";
+    }
+
+    private String gpuVendorValue(){
+        String v=identityOr("gpuVendor",""); if(!v.isEmpty())return v;
+        String r=gpuRendererValue();
+        if(r.startsWith("Mali"))return "ARM";
+        if(r.startsWith("Maleoon"))return "HiSilicon";
+        return "Qualcomm";
+    }
+
+    private String gpuVersionValue(){
+        String v=identityOr("gpuVersion",""); if(!v.isEmpty())return v;
+        if("ARM".equals(gpuVendorValue()))return "OpenGL ES 3.2 v1.r44p1-01eac0.2c5f7d8a";
+        if("HiSilicon".equals(gpuVendorValue()))return "OpenGL ES 3.2";
+        return "OpenGL ES 3.2 V@0676.42 (GIT@I9ccef3a2d7)";
+    }
+
+    private String profileJavaArch(){
+        String abi=identityOr("cpuAbi","arm64-v8a");
+        if(abi.startsWith("arm64")||abi.startsWith("aarch64"))return "aarch64";
+        if(abi.startsWith("armeabi"))return "armv7l";
+        return abi;
+    }
+
+    /** 单点真相：所有 SystemProperties Java 读取都从这里按 profile 返回。返回 null 表示不改写。 */
+    private String systemPropertyValue(String k){
+        if(k==null||k.isEmpty())return null;
+        String brand=identityOr("brand",""),model=identityOr("model",""),device=identityOr("device","");
+        String product=identityOr("product",device),board=identityOr("board",""),hardware=identityOr("hardware","");
+        String buildId=identityOr("buildId",""),incremental=identityOr("incremental",""),release=identityOr("release","");
+        String fingerprint=identityOr("fingerprint",""),cpuModel=identityOr("cpuModel",""),cpuAbi=identityOr("cpuAbi","arm64-v8a");
+        String cpuList=identityOr("cpuAbiList",cpuAbi+",armeabi-v7a,armeabi");
+        String soc=socModelValue();
+
+        if(k.equals("ro.debuggable"))return "0";
+        if(k.equals("ro.secure")||k.equals("ro.adb.secure"))return "1";
+        if(k.equals("ro.build.type")||k.endsWith(".build.type"))return "user";
+        if(k.equals("ro.build.tags")||k.endsWith(".build.tags"))return "release-keys";
+        if(k.equals("service.adb.root"))return "0";
+        if(k.equals("ro.build.characteristics"))return characteristicsValue();
+        if(k.equals("ro.boot.qemu")||k.equals("ro.kernel.qemu")||k.startsWith("ro.kernel.qemu"))return "0";
+        if(k.startsWith("ro.boot.qemu.")||k.startsWith("qemu.")||k.startsWith("ro.kernel.qemu."))return "";
+        if(k.equals("ro.build.fingerprint")||k.endsWith(".build.fingerprint"))return fingerprint;
+        if(k.equals("ro.build.id")||k.equals("ro.build.display.id")||k.endsWith(".build.id"))return buildId;
+        if(k.equals("ro.build.version.incremental")||k.endsWith(".build.version.incremental"))return incremental;
+        if(k.equals("ro.build.version.release")||k.equals("ro.build.version.release_or_codename")||k.equals("ro.build.version.release_or_preview_display")||k.endsWith(".build.version.release")||k.endsWith(".build.version.release_or_codename"))return release;
+        if(k.equals("ro.build.version.codename")||k.equals("ro.build.version.preview_sdk_fingerprint"))return "REL";
+        if(k.equals("ro.build.version.security_patch"))return securityPatchValue();
+        if(k.equals("ro.build.version.preview_sdk")||k.equals("ro.build.version.preview_sdk_int"))return "0";
+        if(k.equals("ro.build.version.base_os"))return "";
+        if(k.equals("ro.build.user"))return buildUserValue();
+        if(k.equals("ro.build.host"))return buildHostValue();
+        if(k.equals("ro.build.product"))return product;
+        if(k.equals("ro.build.flavor"))return product+"-user";
+        if(k.equals("ro.build.description"))return product+"-user "+release+" "+buildId+" "+incremental+" release-keys";
+        if(k.equals("ro.product.first_api_level")||k.equals("ro.board.first_api_level")||k.equals("ro.vendor.api_level")||k.equals("ro.product.vendor.api_level"))return firstApiLevelValue();
+        if(k.equals("ro.soc.model"))return soc;
+        if(k.equals("ro.soc.manufacturer"))return socManufacturerValue();
+        if(k.equals("ro.serialno")||k.equals("ro.boot.serialno"))return identityOr("serial","");
+        if(k.equals("ro.boot.bootloader"))return identityOr("bootloader","unknown");
+        if(k.equals("gsm.version.baseband")||k.equals("ro.boot.baseband")||k.equals("ro.baseband"))return identityOr("baseband","");
+        if(k.equals("ro.hardware")||k.equals("ro.boot.hardware"))return hardware;
+        if(k.equals("ro.hardware.egl")||k.equals("ro.hardware.vulkan")){
+            String gpu=gpuRendererValue();
+            return gpu.startsWith("Mali")?"mali":(gpu.startsWith("Maleoon")?"maleoon":"adreno");
+        }
+        if(k.equals("ro.board.platform")||k.equals("ro.product.board")||k.equals("ro.boot.platform_name"))return board;
+        if(k.equals("ro.product.model")||k.endsWith(".product.model"))return model;
+        if(k.equals("ro.product.marketname"))return identityOr("marketname",model);
+        if(k.equals("ro.product.brand")||k.equals("ro.product.vendor.brand")||k.endsWith(".product.brand"))return brand;
+        if(k.equals("ro.product.manufacturer")||k.endsWith(".product.manufacturer")||k.equals("ro.product.vendor.manufacturer"))return brand;
+        if(k.equals("ro.product.device")||k.endsWith(".product.device"))return device;
+        if(k.equals("ro.product.name")||k.endsWith(".product.name"))return product;
+        if(k.equals("ro.product.board"))return board;
+        if(k.equals("ro.product.hardware"))return hardware;
+        if(k.equals("ro.product.locale"))return identityOr("language","zh-CN");
+        if(k.equals("ro.product.locale.language")){
+            String l=identityOr("language","zh-CN");int i=l.indexOf('-');return i>0?l.substring(0,i):l;
+        }
+        if(k.equals("ro.product.locale.region")){
+            String l=identityOr("language","zh-CN");int i=l.indexOf('-');return i>0?l.substring(i+1):"CN";
+        }
+        if(k.equals("ro.product.cpu.abi")||k.equals("ro.product.cpu.abi64"))return cpuAbi;
+        if(k.endsWith("product.cpu.abi")||k.endsWith("product.cpu.abi64"))return cpuAbi;
+        if(k.equals("ro.product.cpu.abilist")||k.endsWith("product.cpu.abilist"))return cpuList;
+        if(k.equals("ro.product.cpu.abilist64")||k.endsWith("product.cpu.abilist64"))return "arm64-v8a";
+        if(k.equals("ro.product.cpu.abilist32")||k.endsWith("product.cpu.abilist32"))return "armeabi-v7a,armeabi";
+        if(k.equals("ro.dalvik.vm.native.bridge")||k.equals("ro.enable.native.bridge.exec"))return "";
+        if(k.equals("ro.product.cpu.abilist32")||k.equals("ro.odm.product.cpu.abilist32")||k.equals("ro.vendor.product.cpu.abilist32"))return "armeabi-v7a,armeabi";
+        return null;
+    }
+
+    /** Android 10+ 的 TelephonyManager 多卡重载（slotIndex=0）。 */
+    private void hookTelephonySlot(Class<?> tm,final String method,final String value){
+        if(value==null)return;
+        try{
+            XposedHelpers.findAndHookMethod(tm,method,int.class,new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try{
+                        if(p.args==null||p.args.length<1||!(p.args[0] instanceof Integer))return;
+                        if(((Integer)p.args[0]).intValue()!=0)return;
+                        Class<?> rt=((java.lang.reflect.Method)p.method).getReturnType();
+                        if(rt==int.class||rt==Integer.class)p.setResult(Integer.parseInt(value));
+                        else if(rt==long.class||rt==Long.class)p.setResult(Long.parseLong(value));
+                        else if(rt==boolean.class||rt==Boolean.class)p.setResult(Boolean.parseBoolean(value));
+                        else p.setResult(value);
+                    }catch(Throwable ignore){}
+                }
+            });
+            XposedBridge.log(TAG+" OK: TelephonyManager."+method+"(int slot)");
+        }catch(Throwable t){XposedBridge.log(TAG+" SKIP: TelephonyManager."+method+"(int slot)");}
+    }
+
+    private void hookStaticReturn(Class<?> c,String m,Object v){
+        try{
+            XposedBridge.hookAllMethods(c,m,new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {p.setResult(v);}
+            });
+            XposedBridge.log(TAG+" OK: "+c.getSimpleName()+"."+m);
+        }catch(Throwable t){XposedBridge.log(TAG+" SKIP: "+c.getSimpleName()+"."+m);}
+    }
+
+    /** 蜂窝小区：旧实现恒返回空列表/null，与“有 SIM 的真机”矛盾，反而构成模拟器特征。 */
+    private void hookTelephonyCells(final ClassLoader cl){
+        try{
+            XposedHelpers.findAndHookMethod(TelephonyManager.class,"getAllCellInfo",new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try{
+                        Object info=buildSpoofCellInfo(cl);
+                        if(info!=null)p.setResult(java.util.Collections.singletonList(info));
+                    }catch(Throwable ignore){}
+                }
+            });
+            XposedBridge.log(TAG+" OK: TelephonyManager.getAllCellInfo(profile cell)");
+        }catch(Throwable t){XposedBridge.log(TAG+" SKIP: TelephonyManager.getAllCellInfo - "+t.getMessage());}
+        try{
+            XposedHelpers.findAndHookMethod(TelephonyManager.class,"getCellLocation",new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try{
+                        Class<?> gcl=XposedHelpers.findClass("android.telephony.gsm.GsmCellLocation",cl);
+                        Object loc=XposedHelpers.newInstance(gcl);
+                        int lac=parseIntSafe(P.get("cellLac"),1000),cid=parseIntSafe(P.get("cellCid"),10000);
+                        try{XposedHelpers.callMethod(loc,"setLacAndCid",lac,cid);}catch(Throwable ignore){
+                            safeSetField(loc,"mLac",lac);safeSetField(loc,"mCid",cid);
+                        }
+                        p.setResult(loc);
+                    }catch(Throwable ignore){p.setResult(null);}
+                }
+            });
+            XposedBridge.log(TAG+" OK: TelephonyManager.getCellLocation(profile cell)");
+        }catch(Throwable t){XposedBridge.log(TAG+" SKIP: TelephonyManager.getCellLocation - "+t.getMessage());}
+    }
+
+    private Object buildSpoofCellInfo(ClassLoader cl){
+        try{
+            int mcc=parseIntSafe(P.get("cellMcc"),460),mnc=parseIntSafe(P.get("cellMnc"),0);
+            int lac=parseIntSafe(P.get("cellLac"),1000),cid=parseIntSafe(P.get("cellCid"),10000),pci=parseIntSafe(P.get("cellPci"),168);
+            Class<?> ciCls=XposedHelpers.findClass("android.telephony.CellInfoLte",cl);
+            Object info=XposedHelpers.newInstance(ciCls);
+            Class<?> idCls=XposedHelpers.findClass("android.telephony.CellIdentityLte",cl);
+            Object id=null;
+            try{id=XposedHelpers.newInstance(idCls,mcc,mnc,cid,pci,lac);}catch(Throwable ignore){}
+            if(id==null){try{id=XposedHelpers.newInstance(idCls);}catch(Throwable ignore){}}
+            if(id==null)return null;
+            safeSetField(id,"mMcc",mcc);safeSetField(id,"mMnc",mnc);safeSetField(id,"mCi",cid);safeSetField(id,"mPci",pci);safeSetField(id,"mTac",lac);
+            safeSetField(id,"mMccStr",String.valueOf(mcc));safeSetField(id,"mMncStr",String.valueOf(mnc));
+            safeSetField(info,"mCellIdentityLte",id);
+            try{XposedHelpers.setBooleanField(info,"mRegistered",true);}catch(Throwable ignore){}
+            try{XposedHelpers.setLongField(info,"mTimeStamp",android.os.SystemClock.elapsedRealtimeNanos());}catch(Throwable ignore){}
+            try{
+                Class<?> ssCls=XposedHelpers.findClass("android.telephony.CellSignalStrengthLte",cl);
+                Object ss=XposedHelpers.newInstance(ssCls);
+                safeSetField(ss,"mRsrp",-86);safeSetField(ss,"mRsrq",-9);safeSetField(ss,"mRssnr",18);safeSetField(ss,"mRssi",-57);safeSetField(ss,"mTimingAdvance",0);safeSetField(ss,"mLevel",4);
+                safeSetField(info,"mCellSignalStrengthLte",ss);
+            }catch(Throwable ignore){}
+            return info;
+        }catch(Throwable t){
+            XposedBridge.log(TAG+" SKIP: buildSpoofCellInfo - "+t.getMessage());
+            return null;
+        }
+    }
+
+    /** Java 运行时/CPU/内存/存储侧指纹：旧实现完全未覆盖 os.arch、SUPPORTED_ABIS、内存与磁盘。 */
+    private void hookJavaRuntimeFingerprint(final ClassLoader cl){
+        try{
+            XposedHelpers.findAndHookMethod(java.lang.System.class,"getProperty",String.class,new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try{
+                        String k=(String)p.args[0];if(k==null)return;
+                        if(k.equals("os.arch"))p.setResult(profileJavaArch());
+                        else if(k.equals("os.name"))p.setResult("Linux");
+                        else if(k.equals("sun.arch.data.model")||k.equals("sun.cpu.data.model"))p.setResult("64");
+                    }catch(Throwable ignore){}
+                }
+            });
+            XposedBridge.log(TAG+" OK: java.lang.System.getProperty(os.arch/os.name)");
+        }catch(Throwable t){XposedBridge.log(TAG+" SKIP: System.getProperty - "+t.getMessage());}
+        try{
+            XposedHelpers.findAndHookMethod(java.lang.Runtime.class,"availableProcessors",new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try{p.setResult(parseIntSafe(cpuCoresValue(),8));}catch(Throwable ignore){}
+                }
+            });
+            XposedBridge.log(TAG+" OK: Runtime.availableProcessors");
+        }catch(Throwable t){XposedBridge.log(TAG+" SKIP: Runtime.availableProcessors - "+t.getMessage());}
+        try{
+            Class<?> osCls=XposedHelpers.findClass("android.system.Os",cl);
+            final int scOnln=android.system.OsConstants._SC_NPROCESSORS_ONLN;
+            final int scConf=android.system.OsConstants._SC_NPROCESSORS_CONF;
+            XposedHelpers.findAndHookMethod(osCls,"sysconf",long.class,new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try{
+                        long name=(Long)p.args[0];
+                        if(name==scOnln||name==scConf)p.setResult((long)parseIntSafe(cpuCoresValue(),8));
+                    }catch(Throwable ignore){}
+                }
+            });
+            XposedBridge.log(TAG+" OK: Os.sysconf(cpu count)");
+        }catch(Throwable t){XposedBridge.log(TAG+" SKIP: Os.sysconf - "+t.getMessage());}
+    }
+
+    private void hookMemoryFingerprint(final ClassLoader cl){
+        try{
+            final long total=parseLongSafe(totalRamValue(),12884901888L);
+            final long avail=parseLongSafe(availableRamValue(),total*58L/100L);
+            XposedHelpers.findAndHookMethod(android.app.ActivityManager.class,"getMemoryInfo",android.app.ActivityManager.MemoryInfo.class,new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try{
+                        Object r=p.args[0];
+                        if(r instanceof android.app.ActivityManager.MemoryInfo){
+                            android.app.ActivityManager.MemoryInfo mi=(android.app.ActivityManager.MemoryInfo)r;
+                            mi.totalMem=total;mi.availMem=avail;mi.threshold=total/20L;mi.lowMemory=false;
+                        }
+                    }catch(Throwable ignore){}
+                }
+            });
+            XposedBridge.log(TAG+" OK: ActivityManager.getMemoryInfo(profile RAM)");
+        }catch(Throwable t){XposedBridge.log(TAG+" SKIP: ActivityManager.getMemoryInfo - "+t.getMessage());}
+        try{
+            final long total=parseLongSafe(totalStorageValue(),274877906944L);
+            final long avail=parseLongSafe(availableStorageValue(),total*70L/100L);
+            for(final String mn:new String[]{"getTotalBytes","getAvailableBytes","getFreeBytes"}){
+                try{
+                    XposedHelpers.findAndHookMethod(android.os.StatFs.class,mn,new XC_MethodHook(){
+                        @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                            try{p.setResult(mn.equals("getTotalBytes")?total:avail);}catch(Throwable ignore){}
+                        }
+                    });
+                    XposedBridge.log(TAG+" OK: StatFs."+mn);
+                }catch(Throwable ignore){}
+            }
+        }catch(Throwable t){XposedBridge.log(TAG+" SKIP: StatFs - "+t.getMessage());}
+    }
+
+    private void hookGraphicsFingerprint(final ClassLoader cl){
+        final String vendor=gpuVendorValue(),renderer=gpuRendererValue(),version=gpuVersionValue();
+        try{
+            Class<?> gles=XposedHelpers.findClass("android.opengl.GLES20",cl);
+            XposedHelpers.findAndHookMethod(gles,"glGetString",int.class,new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try{
+                        int name=(Integer)p.args[0];
+                        if(name==0x1F00)p.setResult(vendor);
+                        else if(name==0x1F01)p.setResult(renderer);
+                        else if(name==0x1F02)p.setResult(version);
+                        else if(name==0x8B8C)p.setResult("OpenGL ES GLSL ES 3.20");
+                    }catch(Throwable ignore){}
+                }
+            });
+            XposedBridge.log(TAG+" OK: GLES20.glGetString GPU=profile");
+        }catch(Throwable t){XposedBridge.log(TAG+" SKIP: GLES20.glGetString - "+t.getMessage());}
+    }
+
+    /**
+     * 关闭「屏蔽本地模拟器识别」时的平板 UI 判定：
+     * 网易云 l1.c()=isPad 除了看 ro.build.characteristics，还会用 Build.BRAND/MODEL 去命中服务端
+     * androidPad#notPadConfig 手机黑名单。推送的机型是真实手机(如 Xiaomi 24129PN74G)时会被打回手机。
+     * 这里只接管本地 UI 分类返回值，不改 Build.* / profile，因此上报的设备指纹仍是推送数据。
+     */
+    private void hookUiTabletClassification(final ClassLoader cl){
+        String className="com.netease.cloudmusic.utils.l1";
+        try{
+            Class<?> c=XposedHelpers.findClass(className,cl);
+            XposedHelpers.findAndHookMethod(c,"c",new XC_MethodHook(){
+                @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+                    if(!isAntiEmuEnabled())p.setResult(Boolean.TRUE);
+                }
+            });
+            XposedBridge.log(TAG+" OK: UI_TABLET l1.c() isPad override when antiEmu OFF");
+        }catch(Throwable t){XposedBridge.log(TAG+" SKIP: UI_TABLET l1.c - "+t.getMessage());}
+        try{
+            Class<?> c=XposedHelpers.findClass("com.netease.cloudmusic.utils.t4",cl);
+            XposedHelpers.findAndHookMethod(c,"c",new XC_MethodHook(){
+                @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+                    if(!isAntiEmuEnabled())p.setResult(Boolean.TRUE);
+                }
+            });
+            XposedBridge.log(TAG+" OK: UI_TABLET t4.c() characteristics-tablet override when antiEmu OFF");
+        }catch(Throwable t){XposedBridge.log(TAG+" SKIP: UI_TABLET t4.c - "+t.getMessage());}
+    }
+
+    /** 反模拟器开启时的附加环境伪装：USB 调试/开发者选项开关是常见本地模拟器特征。 */
+    private void hookAntiDetectionExtras(final ClassLoader cl){
+        String[][] targets={{"android.provider.Settings$Global","getInt"},{"android.provider.Settings$Secure","getInt"}};
+        for(final String[] tg:targets){
+            try{
+                Class<?> c=XposedHelpers.findClass(tg[0],cl);
+                XposedHelpers.findAndHookMethod(c,tg[1],android.content.ContentResolver.class,String.class,int.class,new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        try{
+                            String k=(String)p.args[1];
+                            if("adb_enabled".equals(k)||"development_settings_enabled".equals(k))p.setResult(0);
+                        }catch(Throwable ignore){}
+                    }
+                });
+                XposedBridge.log(TAG+" OK: ANTI_SETTINGS "+tg[0]+"."+tg[1]);
+            }catch(Throwable t){XposedBridge.log(TAG+" SKIP: ANTI_SETTINGS "+tg[0]+"."+tg[1]);}
+        }
+        for(final String cn:new String[]{"android.provider.Settings$Global","android.provider.Settings$Secure"}){
+            try{
+                Class<?> c=XposedHelpers.findClass(cn,cl);
+                XposedHelpers.findAndHookMethod(c,"getString",android.content.ContentResolver.class,String.class,new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        try{
+                            String k=(String)p.args[1];
+                            if("adb_enabled".equals(k)||"development_settings_enabled".equals(k))p.setResult("0");
+                        }catch(Throwable ignore){}
+                    }
+                });
+                XposedBridge.log(TAG+" OK: ANTI_SETTINGS "+cn+".getString");
+            }catch(Throwable ignore){}
+        }
+        // NetworkInterface 列表剔除 dummy0/sit0/eth0（LDPlayer 暴露的虚拟网卡名），并按接口返回合理 MAC。
+        try{
+            XposedHelpers.findAndHookMethod(java.net.NetworkInterface.class,"getNetworkInterfaces",new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try{
+                        Object r=p.getResult();if(!(r instanceof java.util.Enumeration))return;
+                        java.util.Enumeration<?> en=(java.util.Enumeration<?>)r;
+                        java.util.ArrayList<java.net.NetworkInterface> keep=new java.util.ArrayList<>();
+                        while(en.hasMoreElements()){
+                            Object o=en.nextElement();
+                            if(o instanceof java.net.NetworkInterface){
+                                String n=((java.net.NetworkInterface)o).getName();
+                                if("dummy0".equals(n)||"sit0".equals(n)||"eth0".equals(n)||"radio0".equals(n))continue;
+                                keep.add((java.net.NetworkInterface)o);
+                            }
+                        }
+                        p.setResult(java.util.Collections.enumeration(keep));
+                    }catch(Throwable ignore){}
+                }
+            });
+            XposedHelpers.findAndHookMethod(java.net.NetworkInterface.class,"getByName",String.class,new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try{
+                        String n=(String)p.args[0];
+                        if("dummy0".equals(n)||"sit0".equals(n)||"eth0".equals(n)||"radio0".equals(n))p.setResult(null);
+                    }catch(Throwable ignore){}
+                }
+            });
+            XposedBridge.log(TAG+" OK: ANTI_NETWORK interface list sanitized");
+        }catch(Throwable t){XposedBridge.log(TAG+" SKIP: ANTI_NETWORK - "+t.getMessage());}
     }
 
     private void safeHook(Class<?> c,String m,Object v){
